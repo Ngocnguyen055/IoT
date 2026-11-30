@@ -24,6 +24,24 @@
 
 Để kiểm tra bản mới, dùng dấu nhận dạng [FIRMWARE] trong Serial Monitor. Nếu chưa có dòng này, nội dung code cũ vẫn đang chạy trên ESP32.
 
+## Chẩn đoán GPS khi chưa có tọa độ
+
+Firmware in thêm `[GPS-CONFIG] RX=18 TX=19 baud=9600` khi khởi động và một dòng `[GPS]` mỗi khoảng 5 giây. Việc thêm log không đổi chân nối, tốc độ GPS hay dữ liệu gửi lên web.
+
+- `chars`: tổng số ký tự ESP32 đã nhận từ GPS; `delta`: số ký tự mới kể từ lần báo trước.
+- `nmea_ok`: tổng số câu NMEA có checksum đúng; `nmea_bad`: tổng số câu có checksum sai.
+- `fix=YES`: đã giải mã được tọa độ hợp lệ và cập nhật trong vòng 10 giây; `GPS=` là tọa độ sẽ dùng trong gói dữ liệu tại thời điểm kiểm tra.
+- `sats`: số vệ tinh sử dụng theo câu GGA đã giải mã; giá trị này có thể cũ nếu dữ liệu GPS ngừng đến.
+
+Đối chiếu ít nhất hai dòng liên tiếp:
+
+- `chars=0`, `delta=0`: ESP32 chưa nhận được ký tự GPS. Cần kiểm tra nguồn, GND, dây TX của GPS tới GPIO18, cấu hình chân và cổng UART; chưa thể kết luận module hỏng.
+- `chars` tăng nhưng `nmea_ok` không tăng: có ký tự nhưng chưa giải mã được câu NMEA hợp lệ. Cần kiểm tra baud, định dạng đầu ra và chất lượng đường truyền.
+- `nmea_ok` tăng nhưng `fix=NO`: đường giao tiếp đang có câu NMEA hợp lệ; cần đối chiếu thêm nội dung GGA/RMC, khả năng thu vệ tinh, ăng-ten và nguồn. Chưa đủ để khẳng định phần mềm hoàn toàn đúng hoặc module hỏng.
+- `fix=YES` và có tọa độ nhưng web vẫn chưa hiện: kiểm tra gói `[UPLOAD]`, phản hồi `[HTTPS]` và thời gian dữ liệu cuối trên web.
+
+Sau khi mở lại sketch và nạp, giữ Serial Monitor ở 115200 baud rồi gửi hai dòng `[GPS]` cách nhau khoảng 5 giây. Không cần mở lại Cloudflare chỉ để nạp phần chẩn đoán này.
+
 ## Phần trăm pin
 
 Web hiển thị đúng battery_pct mà thiết bị gửi. Công thức đang là bảng ước tính cho pin LiPo 1S: điện áp từ 3,0 V trở xuống được quy về 0%; 4,2 V trở lên được quy về 100%. Ví dụ 2,988 V được tính thành 0%, không phải lỗi tải giao diện.

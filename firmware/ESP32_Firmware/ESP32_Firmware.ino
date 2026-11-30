@@ -409,6 +409,16 @@ void serviceDevice() {
     Serial.printf("[STATE] modem=%s MAX=%s RED=%lu IR=%lu BPM=%ld(valid=%d) SpO2=%ld(valid=%d) battery=%.3fV pct=%.1f queue=%u\n",
       modemReady?"READY":"OFFLINE",maxOK?"OK":"MISSING",(unsigned long)lastRed,(unsigned long)lastIR,
       (long)bpm,int(validBpm),(long)spo2,int(validSpO2),voltage,batteryPct,unsigned(alertCount));
+    // Separate UART reception, valid NMEA sentences, and a fresh position fix.
+    static uint32_t lastGpsChars=0;
+    uint32_t gpsChars=gps.charsProcessed();
+    Serial.printf("[GPS] chars=%lu delta=%lu nmea_ok=%lu nmea_bad=%lu fix=%s sats=%lu GPS=%s,%s\n",
+      (unsigned long)gpsChars,(unsigned long)(gpsChars-lastGpsChars),
+      (unsigned long)gps.passedChecksum(),(unsigned long)gps.failedChecksum(),
+      gps.location.isValid() && gps.location.age()<10000?"YES":"NO",
+      (unsigned long)(gps.satellites.isValid()?gps.satellites.value():0),
+      gpsLat().c_str(),gpsLon().c_str());
+    lastGpsChars=gpsChars;
   }
 }
 void cooperativeDelay(uint32_t duration) {
@@ -434,6 +444,7 @@ void setup(){
   pinMode(BUTTON_PIN,INPUT_PULLUP);
   modem.begin(MODEM_BAUD,SERIAL_8N1,MODEM_RX,MODEM_TX);
   gpsPort.begin(9600,SERIAL_8N1,GPS_RX,GPS_TX);
+  Serial.printf("[GPS-CONFIG] RX=%d TX=%d baud=9600\n",GPS_RX,GPS_TX);
   maxBus.begin(MAX_SDA,MAX_SCL,100000);
   inaBus.begin(INA_SDA,INA_SCL,100000);
   maxOK=maxSensor.begin(maxBus,I2C_SPEED_STANDARD);
