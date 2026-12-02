@@ -11,7 +11,11 @@ class MonitoringService:
 
     def record_telemetry(self, payload):
         reading = telemetry_payload(payload)
-        self.repository.save_reading(reading, int(time.time()))
+        received_at = int(time.time())
+        age = reading.pop("event_age_s", None)
+        if age is not None:
+            reading["occurred_at"] = max(0, received_at - age)
+        self.repository.save_reading(reading, received_at)
 
     def pending_command(self, device_id):
         return self.repository.pending_command(device_id)

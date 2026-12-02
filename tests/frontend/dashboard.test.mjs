@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mountDashboard} from '../../frontend/static/js/app.js';
 import {createDashboardView} from '../../frontend/static/js/dashboard.js';
-import {displayValue, coordinates} from '../../frontend/static/js/format.js';
+import {displayValue, coordinates, formatTime} from '../../frontend/static/js/format.js';
 import {documentFixture, leafletFixture, statusFixture, timersFixture} from './helpers.mjs';
 
 test('missing measurements display a dash while valid zero stays zero', () => {
@@ -34,6 +34,25 @@ test('connection notices preserve no-data and 90-second stale thresholds', () =>
   assert.equal(root.getElementById('connection').textContent, 'Chưa có dữ liệu từ ESP32');
 });
 
+test('PPG quality displays fresh, stale and missing results from the current packet', () => {
+  const root = documentFixture(), view = createDashboardView(root);
+  const label = root.getElementById('signalQuality');
+  const data = statusFixture();
+  data.latest.ts = data.now;
+  data.latest.signal_quality = 'clean';
+  view.render(data);
+  assert.equal(label.textContent, 'Tín hiệu ổn định');
+  data.latest.signal_quality = 'noisy';
+  view.render(data);
+  assert.match(label.textContent, /giữ yên tay và đo lại/);
+  data.latest.ts = data.now - 91;
+  view.render(data);
+  assert.match(label.textContent, /^Dữ liệu cũ/);
+  delete data.latest.signal_quality;
+  view.render(data);
+  assert.equal(label.textContent, 'Chưa có kết quả');
+});
+
 test('complete composition renders SOS and measurements even when map library is unavailable', async () => {
   const root = documentFixture(), timers = timersFixture();
   const api = {status: async () => statusFixture(), track: async () => ({points: []})};
@@ -49,6 +68,22 @@ test('complete composition renders SOS and measurements even when map library is
   assert.equal([...timers.intervals.values()][0].milliseconds, 5000);
   controller.stop();
   assert.equal(timers.intervals.size, 0);
+});
+
+test('urgent low heart rate uses the saved measurement and estimated event time', async () => {
+  const root = documentFixture(), timers = timersFixture();
+  const alert = {id: 2, event: 'low_bpm', severity: 'urgent', bpm: 39,
+    device_id: 'ngoc-01', ts: 1000, occurred_at: 900, lat: null, lon: null};
+  const api = {status: async () => statusFixture({alerts: [alert]}), track: async () => ({points: []})};
+  const controller = mountDashboard({root, api, leaflet: null, timers});
+  await controller.refresh();
+  const button = root.getElementById('alerts').children[0];
+  assert.match(button.className, /danger/);
+  assert.equal(button.children[0].textContent, 'Khẩn cấp · Nhịp tim thấp · 39 BPM');
+  assert.ok(button.children[1].textContent.startsWith(formatTime(900)));
+  await button.emit('click');
+  assert.match(root.getElementById('eventLocationTime').textContent, /phát sinh ước tính/);
+  controller.stop();
 });
 
 test('overlapping polling shares one pending request', async () => {

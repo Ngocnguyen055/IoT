@@ -117,6 +117,17 @@ class MigrationContractTests(unittest.TestCase):
         result = verify_read_models(self.sqlite, self.repository)
         self.assertEqual(result, {"dashboard_matches": True, "gps_devices_checked": 2})
 
+    def test_optional_quality_migrates_and_legacy_fingerprints_stay_valid(self):
+        with self.sqlite.connect() as connection:
+            connection.execute("ALTER TABLE readings DROP COLUMN signal_quality")
+        self.assertEqual(read_snapshot(self.source).fingerprint, self.snapshot.fingerprint)
+        self.sqlite.initialize()
+        self.assertEqual(read_snapshot(self.source).fingerprint, self.snapshot.fingerprint)
+        self.sqlite.save_reading(telemetry_payload({"device_id": "device-a", "signal_quality": "clean"}), 1004)
+        migrate_snapshot(read_snapshot(self.source), self.repository)
+        self.assertEqual(self.repository.dashboard_snapshot()["latest"]["signal_quality"], "clean")
+        self.assertTrue(verify_read_models(self.sqlite, self.repository)["dashboard_matches"])
+
     def test_verification_detects_missing_or_modified_values(self):
         with self.assertRaises(MigrationError):
             verify_snapshot(self.snapshot, self.repository)

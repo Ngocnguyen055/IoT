@@ -6,7 +6,7 @@
 - **Lịch sử** (`/history`): 20 sự kiện mỗi trang, mới nhất trước. **Sau →** xem cũ hơn, **← Trước** quay về mới hơn.
 - **Về mới nhất**: bắt đầu lại từ các sự kiện mới nhất. Khi đang xem trang cũ, sự kiện vừa nhận không tự đẩy các dòng sang trang khác.
 
-Bảng lịch sử gồm SOS (`button`), nhịp tim cao (`high_bpm`), SpO₂ thấp (`low_spo2`) và phản hồi yêu cầu định vị (`remote`). Các bản tin `telemetry` định kỳ vẫn được lưu như trước, nhưng không xuất hiện trong bảng sự kiện. Số đo, pin và GPS trên mỗi dòng là giá trị được lưu cùng sự kiện đó; thiếu dữ liệu hiển thị `—` hoặc “Chưa có tọa độ”.
+Bảng lịch sử gồm SOS (`button`), nhịp tim thấp (`low_bpm`), nhịp tim cao (`high_bpm`), SpO₂ thấp (`low_spo2`) và phản hồi định vị (`remote`). Cảnh báo mức khẩn có nhãn riêng. Bảng dùng thời điểm phát sinh ước tính nếu có, hoặc thời gian nhận bản tin cũ. Số đo, pin và GPS trên mỗi dòng lấy từ bản ghi của chính sự kiện đó.
 
 Trang Lịch sử không polling. Nó chỉ lấy dữ liệu khi mở trang hoặc bấm nút; khi mạng lỗi, bảng và vị trí trang đang xem được giữ lại. Màn hình nhỏ chuyển điều hướng lên trên và cho phép cuộn ngang bảng.
 
@@ -41,7 +41,7 @@ MongoDB có các index sau trong `readings`:
 | `_id_` | `_id` | Khóa duy nhất, tất cả số đo |
 | `idx_readings_device_ts` | `device_id`, `ts` | Tất cả số đo; giữ tương thích truy vấn cũ |
 | `idx_readings_device_id` | `device_id`, `_id` giảm dần | Tất cả số đo; giữ tương thích |
-| `idx_readings_alerts_id` | `_id` giảm dần, `event` | Chỉ bốn loại sự kiện |
+| `idx_readings_alerts_id_v2` | `_id` giảm dần, `event` | Năm loại sự kiện, gồm cả nhịp tim thấp |
 | `idx_readings_location_id` | `_id` giảm dần, `lat` | Chỉ dòng có cả lat/lon là số |
 | `idx_readings_device_location_id` | `device_id`, `_id` giảm dần | Chỉ dòng có cả lat/lon là số |
 

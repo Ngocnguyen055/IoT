@@ -1,5 +1,5 @@
 import {createApi, LoginRequiredError} from './api.js';
-import {eventTitle} from './alerts.js';
+import {eventLabel, eventStyle, eventTime} from './alerts.js';
 import {coordinates, formatTime} from './format.js';
 
 const measurement = (value, unit) => value === null || value === undefined ? '—' : `${value} ${unit}`;
@@ -39,10 +39,10 @@ export function createHistoryView(root) {
       for (const item of items) {
         const row = root.createElement('tr');
         const event = root.createElement('td'), badge = root.createElement('a');
-        badge.className = 'event-badge event-location-link' + (item.event === 'button' ? ' danger' : ['high_bpm', 'low_spo2'].includes(item.event) ? ' warning' : '');
+        badge.className = 'event-badge event-location-link' + eventStyle(item);
         badge.href = `/?event=${encodeURIComponent(item.id)}#eventLocation`;
         badge.title = 'Xem vị trí đã lưu của sự kiện';
-        badge.textContent = eventTitle(item.event);
+        badge.textContent = eventLabel(item);
         event.append(badge);
         const position = coordinates(item);
         const location = cell('Chưa có tọa độ');
@@ -53,7 +53,9 @@ export function createHistoryView(root) {
           link.textContent = position.map(value => value.toFixed(5)).join(', ');
           location.replaceChildren(link);
         }
-        row.append(cell(formatTime(item.ts)), event, cell(item.device_id), cell(measurement(item.bpm, 'BPM')),
+        const time = cell(formatTime(eventTime(item)));
+        if (item.occurred_at != null) time.title = 'Thời điểm phát sinh ước tính';
+        row.append(time, event, cell(item.device_id), cell(measurement(item.bpm, 'BPM')),
           cell(measurement(item.spo2, '%')), cell(measurement(item.battery_pct, '%')),
           location);
         rows.append(row);

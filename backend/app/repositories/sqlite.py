@@ -7,6 +7,7 @@ from ..alerts import ALERT_EVENTS, ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, alert_page
 
 
 EVENT_SQL = "event IN (" + ",".join("'" + event + "'" for event in ALERT_EVENTS) + ")"
+READING_METADATA_COLUMNS = {"signal_quality": "TEXT", "severity": "TEXT", "occurred_at": "INTEGER"}
 
 
 class SQLiteRepository:
@@ -29,25 +30,34 @@ class SQLiteRepository:
                 CREATE TABLE IF NOT EXISTS readings (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, ts INTEGER NOT NULL,
                     event TEXT NOT NULL, lat REAL, lon REAL, gps_satellites INTEGER,
-                    bpm INTEGER, spo2 INTEGER, battery_pct REAL, battery_voltage REAL, current_ma REAL
+                    bpm INTEGER, spo2 INTEGER, battery_pct REAL, battery_voltage REAL, current_ma REAL,
+                    signal_quality TEXT, severity TEXT, occurred_at INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS idx_readings_device_ts ON readings(device_id, ts);
                 CREATE TABLE IF NOT EXISTS commands (
                     device_id TEXT PRIMARY KEY, cmd TEXT NOT NULL DEFAULT 'NONE'
                 );
             """)
-            db.execute(f"CREATE INDEX IF NOT EXISTS idx_readings_alerts_id ON readings(id DESC) WHERE {EVENT_SQL}")
+            # Serialize the schema check with the ALTER for older SQLite files.
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(readings)")}
+            for field, sql_type in READING_METADATA_COLUMNS.items():
+                if field not in columns:
+                    db.execute(f"ALTER TABLE readings ADD COLUMN {field} {sql_type}")
+            db.execute(f"CREATE INDEX IF NOT EXISTS idx_readings_alerts_id_v2 ON readings(id DESC) WHERE {EVENT_SQL}")
             db.execute("CREATE INDEX IF NOT EXISTS idx_readings_location_id ON readings(id DESC) WHERE lat IS NOT NULL AND lon IS NOT NULL")
             db.execute("CREATE INDEX IF NOT EXISTS idx_readings_device_location_id ON readings(device_id,id DESC) WHERE lat IS NOT NULL AND lon IS NOT NULL")
 
     def save_reading(self, reading, timestamp):
         with self.connect() as db:
             db.execute("""
-                INSERT INTO readings(device_id,ts,event,lat,lon,gps_satellites,bpm,spo2,battery_pct,battery_voltage,current_ma)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO readings(device_id,ts,event,lat,lon,gps_satellites,bpm,spo2,battery_pct,battery_voltage,
+                                     current_ma,signal_quality,severity,occurred_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (reading["device_id"], timestamp, reading["event"], reading["lat"], reading["lon"],
                   reading["gps_satellites"], reading["bpm"], reading["spo2"], reading["battery_pct"],
-                  reading["battery_voltage"], reading["current_ma"]))
+                  reading["battery_voltage"], reading["current_ma"], reading.get("signal_quality"),
+                  reading.get("severity"), reading.get("occurred_at")))
             if reading["event"] == "remote":
                 db.execute("UPDATE commands SET cmd='NONE' WHERE device_id=?", (reading["device_id"],))
 

@@ -52,6 +52,16 @@ test('events without GPS explain the missing location and never reuse the latest
   assert.deepEqual(calls.markers[0].position, [21, 105]);
 });
 
+test('health event details and map popup retain the measurement saved with the selected event', () => {
+  const {selection, calls, element} = fixture();
+  selection.select(event({event: 'high_bpm', bpm: 145, spo2: 98}));
+  assert.equal(element('eventLocationTitle').textContent, 'Khẩn cấp · Nhịp tim cao · 145 BPM');
+  assert.equal(calls.circleLayers[0].popup.children[0].textContent, 'Khẩn cấp · Nhịp tim cao · 145 BPM');
+  selection.select(event({event: 'low_spo2', bpm: 80, spo2: 87}));
+  assert.equal(element('eventLocationTitle').textContent, 'Khẩn cấp · SpO₂ thấp · 87%');
+  assert.equal(calls.circleLayers[1].popup.children[0].textContent, 'Khẩn cấp · SpO₂ thấp · 87%');
+});
+
 test('history links load a single original event even if it is absent from the home list', async () => {
   const requested = [];
   const {selection, calls, element} = fixture({search: '?event=42', api: {alert: async id => { requested.push(id); return {item: event({id: 42, device_id: 'saved-device-42'})}; }}});

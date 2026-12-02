@@ -1,6 +1,7 @@
 """MongoDB implementation of the existing readings and commands storage contract."""
 
 from functools import wraps
+import logging
 
 from pymongo import ASCENDING, DESCENDING, ReadPreference, ReturnDocument, timeout
 from pymongo.errors import OperationFailure, PyMongoError
@@ -8,9 +9,12 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from .errors import DatabaseUnavailable
-from ..models import DeviceCommand, READING_FIELDS, Reading, ReadingCounter
+from ..models import DeviceCommand, Reading, ReadingCounter
+from ..models.reading import OPTIONAL_READING_FIELDS
 from ..alerts import ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, alert_filter, alert_page_result
 from .indexes import ALERT_INDEX, DEVICE_LOCATION_INDEX, GPS_FILTER, LOCATION_INDEX, ensure_reading_indexes
+
+logger = logging.getLogger(__name__)
 
 
 def storage_errors(function):
@@ -77,6 +81,26 @@ class MongoDBRepository:
 
     @storage_errors
     def save_reading(self, reading, timestamp):
+        try:
+            self._persist_reading(reading, timestamp)
+        except OperationFailure as error:
+            if error.code != 121 or not any(field in reading for field in OPTIONAL_READING_FIELDS):
+                raise
+            validator = self.readings.options().get("validator")
+            if validator not in Reading.previous_validators():
+                raise
+            properties = validator["$jsonSchema"]["properties"]
+            if reading["event"] not in properties["event"]["enum"]:
+                raise DatabaseUnavailable("reading_schema_upgrade_required") from None
+            compatible = {key: value for key, value in reading.items() if key in properties}
+            if compatible == reading:
+                raise
+            # The first transaction was rejected. Preserve the original reading
+            # in a fresh transaction until Atlas accepts the optional fields.
+            self._persist_reading(compatible, timestamp)
+            logger.warning("Saved reading with a legacy Atlas validator; optional metadata was omitted")
+
+    def _persist_reading(self, reading, timestamp):
         def persist(session):
             counter = self.counters.find_one_and_update(
                 {"_id": "readings"}, {"$inc": {"value": 1}},

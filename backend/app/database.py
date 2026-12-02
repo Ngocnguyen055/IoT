@@ -1,6 +1,6 @@
 """Explicit collection/index/schema setup, separate from normal application startup."""
 
-from .models import COLLECTION_MODELS
+from .models import COLLECTION_MODELS, Reading
 from .repositories.indexes import verify_reading_indexes
 
 
@@ -13,6 +13,7 @@ def initialize_database(repository, *, check_only=False):
     database = repository.database
     existing = collection_options(database)
     desired = {name: {"$jsonSchema": model.json_schema()} for name, model in COLLECTION_MODELS.items()}
+    previous_reading_validators = Reading.previous_validators()
     # Validate every existing collection before changing any metadata.
     for name, model in COLLECTION_MODELS.items():
         options = existing.get(name)
@@ -26,7 +27,8 @@ def initialize_database(repository, *, check_only=False):
             except (ValueError, TypeError, KeyError):
                 raise ValueError(f"Existing {name} documents do not match the model; data was not rewritten") from None
         validator = options.get("validator", {})
-        if validator and validator != desired[name]:
+        known_upgrade = name == "readings" and validator in previous_reading_validators
+        if validator and validator != desired[name] and not known_upgrade:
             raise ValueError(f"Collection {name} has a different validator; use an explicit schema migration")
         if check_only and (validator != desired[name] or options.get("validationLevel", "strict") != "strict"
                            or options.get("validationAction", "error") != "error"):

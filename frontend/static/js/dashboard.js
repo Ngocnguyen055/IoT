@@ -2,6 +2,11 @@ import {LoginRequiredError} from './api.js';
 import {DEFAULT_DEVICE, OFFLINE_AFTER_SECONDS, POLL_INTERVAL_MS} from './config.js';
 import {displayValue, formatTime} from './format.js';
 
+const signalQualityText = new Map([
+  ['clean', 'Tín hiệu ổn định'],
+  ['noisy', 'Tín hiệu chưa ổn định — giữ yên tay và đo lại'],
+]);
+
 export function createDashboardView(root) {
   const element = id => root.getElementById(id);
   return {
@@ -9,6 +14,13 @@ export function createDashboardView(root) {
       const latest = data.latest;
       element('connection').textContent = !latest ? 'Chưa có dữ liệu từ ESP32'
         : data.now - latest.ts > OFFLINE_AFTER_SECONDS ? 'Thiết bị có thể đang ngoại tuyến — dữ liệu cuối đã cũ' : 'Đã nhận dữ liệu thiết bị';
+      const quality = signalQualityText.get(latest?.signal_quality);
+      const signalQuality = element('signalQuality');
+      if (signalQuality) {
+        signalQuality.textContent = quality
+          ? (data.now - latest.ts > OFFLINE_AFTER_SECONDS ? 'Dữ liệu cũ · ' + quality : quality)
+          : 'Chưa có kết quả';
+      }
       if (latest) {
         const fields = {bpm: 'bpm', spo2: 'spo2', battery: 'battery_pct', voltage: 'battery_voltage', sat: 'gps_satellites', current: 'current_ma'};
         for (const [id, field] of Object.entries(fields)) element(id).textContent = displayValue(latest[field]);

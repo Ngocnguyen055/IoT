@@ -1,10 +1,15 @@
 """Stored telemetry and alert model; units and field names match the device API."""
 
 from dataclasses import dataclass
+from copy import deepcopy
 import math
 
 
-EVENTS = {"telemetry", "button", "high_bpm", "low_spo2", "remote"}
+HEALTH_EVENTS = {"low_bpm", "high_bpm", "low_spo2"}
+EVENTS = {"telemetry", "button", "remote", *HEALTH_EVENTS}
+SIGNAL_QUALITIES = ("clean", "noisy")
+ALERT_SEVERITIES = ("warning", "urgent")
+OPTIONAL_READING_FIELDS = ("signal_quality", "severity", "occurred_at")
 MEASUREMENT_RANGES = {
     "lat": (-90, 90), "lon": (-180, 180), "gps_satellites": (0, 100),
     "bpm": (0, 300), "spo2": (0, 100), "battery_pct": (0, 100),
@@ -28,6 +33,9 @@ class Reading:
     battery_pct: float | None = None
     battery_voltage: float | None = None
     current_ma: float | None = None
+    signal_quality: str | None = None
+    severity: str | None = None
+    occurred_at: int | None = None
 
     def __post_init__(self):
         if not isinstance(self.id, int) or isinstance(self.id, bool) or not 1 <= self.id <= 2**63 - 1:
@@ -45,13 +53,29 @@ class Reading:
                 raise ValueError(f"Invalid reading field: {name}")
         if (self.lat is None) != (self.lon is None):
             raise ValueError("Latitude and longitude must be present together")
+        if self.signal_quality is not None and self.signal_quality not in SIGNAL_QUALITIES:
+            raise ValueError("Invalid signal quality")
+        if self.severity is not None and (self.event not in HEALTH_EVENTS or self.severity not in ALERT_SEVERITIES):
+            raise ValueError("Invalid health alert severity")
+        if self.occurred_at is not None and (
+            not isinstance(self.occurred_at, int) or isinstance(self.occurred_at, bool)
+            or self.event == "telemetry" or not 0 <= self.occurred_at <= self.ts
+        ):
+            raise ValueError("Invalid event timestamp")
 
     def to_document(self):
-        return {"_id": self.id, **{name: getattr(self, name) for name in READING_FIELDS}}
+        document = {"_id": self.id, **{name: getattr(self, name) for name in READING_FIELDS}}
+        # Optional in BSON so the existing documents and migration fingerprints stay valid.
+        for field in OPTIONAL_READING_FIELDS:
+            value = getattr(self, field)
+            if value is not None:
+                document[field] = value
+        return document
 
     def to_public(self):
         result = {name: getattr(self, name) for name in READING_FIELDS}
         result["id"] = self.id
+        result.update({field: getattr(self, field) for field in OPTIONAL_READING_FIELDS})
         for name in ("gps_satellites", "bpm", "spo2"):
             value = result[name]
             if isinstance(value, float) and value.is_integer():
@@ -60,9 +84,11 @@ class Reading:
 
     @classmethod
     def from_document(cls, document, *, strict=False):
-        if strict and set(document) != {"_id", *READING_FIELDS}:
+        if strict and set(document) - set(OPTIONAL_READING_FIELDS) != {"_id", *READING_FIELDS}:
             raise ValueError("Stored reading fields differ from the model")
-        return cls(id=document["_id"], **{name: document.get(name) for name in READING_FIELDS})
+        if strict and any(field in document and document[field] is None for field in OPTIONAL_READING_FIELDS):
+            raise ValueError("Optional reading fields must be absent or valid")
+        return cls(id=document["_id"], **{name: document.get(name) for name in (*READING_FIELDS, *OPTIONAL_READING_FIELDS)})
 
     @staticmethod
     def json_schema():
@@ -74,7 +100,22 @@ class Reading:
         }
         properties.update({name: {"bsonType": [*NUMBER_TYPES, "null"], "minimum": limits[0], "maximum": limits[1]}
                            for name, limits in MEASUREMENT_RANGES.items()})
+        properties["signal_quality"] = {"enum": list(SIGNAL_QUALITIES)}
+        properties["severity"] = {"enum": list(ALERT_SEVERITIES)}
+        properties["occurred_at"] = {"bsonType": ["int", "long"], "minimum": 0}
         return {"bsonType": "object", "required": ["_id", *READING_FIELDS], "additionalProperties": False,
                 "properties": properties,
                 "oneOf": [{"properties": {"lat": {"bsonType": "null"}, "lon": {"bsonType": "null"}}},
                           {"properties": {"lat": {"bsonType": NUMBER_TYPES}, "lon": {"bsonType": NUMBER_TYPES}}}]}
+
+    @classmethod
+    def previous_validators(cls):
+        """Exact validators from the two prior versions of the project."""
+        edge_ai = cls.json_schema()
+        properties = edge_ai["properties"]
+        properties["event"]["enum"].remove("low_bpm")
+        del properties["severity"]
+        del properties["occurred_at"]
+        original = deepcopy(edge_ai)
+        del original["properties"]["signal_quality"]
+        return ({"$jsonSchema": edge_ai}, {"$jsonSchema": original})

@@ -191,6 +191,62 @@ class MongoRepositoryTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "database unavailable")
         self.assertNotIn("private-server-details", str(raised.exception))
 
+    def test_recognized_legacy_validators_do_not_drop_sos_or_vital_readings(self):
+        from pymongo.errors import WriteError
+        from backend.app.models import Reading
+        from backend.app.validation import telemetry_payload
+
+        for validator in Reading.previous_validators():
+            for event in ("button", "telemetry"):
+                with self.subTest(event=event, validator=validator):
+                    repository = self.repository()
+                    reading = telemetry_payload({
+                        "device_id": "ngoc-01", "event": event,
+                        "bpm": 72, "spo2": 98, "lat": 21, "lon": 105, "signal_quality": "clean",
+                    })
+                    if event == "button":
+                        reading["occurred_at"] = 995
+                    properties = validator["$jsonSchema"]["properties"]
+                    needs_retry = not reading.keys() <= properties.keys()
+                    persist = repository._persist_reading
+
+                    def persist_with_validator(data, timestamp):
+                        if not data.keys() <= properties.keys():
+                            raise WriteError("Document failed validation", 121)
+                        persist(data, timestamp)
+
+                    with (
+                        patch.object(repository.readings, "options", return_value={"validator": validator}),
+                        patch.object(repository, "_persist_reading", side_effect=persist_with_validator) as writes,
+                        patch.object(repository, "_with_transaction", side_effect=lambda action: action(None)),
+                        patch("backend.app.repositories.mongodb.logger.warning") as warning,
+                    ):
+                        repository.save_reading(reading, 1000)
+                    self.assertEqual(writes.call_count, 2 if needs_retry else 1)
+                    self.assertEqual(warning.call_count, int(needs_retry))
+                    self.assertEqual(repository.readings.count_documents({}), 1)
+                    latest = repository.dashboard_snapshot()["latest"]
+                    self.assertEqual((latest["event"], latest["bpm"], latest["spo2"]), (event, 72, 98))
+                    self.assertEqual((latest["lat"], latest["lon"], latest["ts"]), (21, 105, 1000))
+                    self.assertEqual(latest["signal_quality"], "clean" if "signal_quality" in properties else None)
+                    self.assertIsNone(latest["occurred_at"])
+
+    def test_unknown_validator_or_unrecognized_event_is_never_written_with_other_fields(self):
+        from pymongo.errors import WriteError
+        from backend.app.models import Reading
+
+        cases = (("button", {"$expr": False}), ("low_bpm", Reading.previous_validators()[0]))
+        repository = self.repository()
+        for event, validator in cases:
+            with (
+                self.subTest(event=event),
+                patch.object(repository.readings, "options", return_value={"validator": validator}),
+                patch.object(repository, "_persist_reading", side_effect=WriteError("validation", 121)) as writes,
+                self.assertRaises(DatabaseUnavailable),
+            ):
+                repository.save_reading({"event": event, "signal_quality": "clean"}, 1000)
+            self.assertEqual(writes.call_count, 1)
+
     def test_factory_selects_mongodb_and_keeps_connection_details_private(self):
         import mongomock
         from pymongo.errors import ConnectionFailure

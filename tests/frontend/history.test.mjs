@@ -47,6 +47,25 @@ test('next and previous use server cursors; refresh starts at the newest page', 
   assert.deepEqual(calls, [{}, {snapshot: 90, before: 52}, {snapshot: 90, after: 50}, {}]);
 });
 
+test('history event labels use the stored health measurement and preserve missing values', async () => {
+  const data = response({items: [
+    {id: 90, ts: 1000, device_id: 'ngoc-01', event: 'high_bpm', bpm: 142, spo2: 98, lat: null, lon: null},
+    {id: 89, ts: 900, device_id: 'ngoc-01', event: 'low_spo2', bpm: 82, spo2: 88, lat: null, lon: null},
+    {id: 88, ts: 800, device_id: 'ngoc-01', event: 'high_bpm', bpm: null, lat: null, lon: null},
+  ]});
+  const {controller, element} = fixture(async () => data);
+  await controller.refresh();
+  const rows = element('historyRows').children;
+  assert.equal(rows[0].children[1].textContent, 'Khẩn cấp · Nhịp tim cao · 142 BPM');
+  assert.match(rows[0].children[1].children[0].className, /\bdanger\b/);
+  assert.equal(rows[0].children[3].textContent, '142 BPM');
+  assert.equal(rows[1].children[1].textContent, 'Khẩn cấp · SpO₂ thấp · 88%');
+  assert.match(rows[1].children[1].children[0].className, /\bdanger\b/);
+  assert.equal(rows[1].children[4].textContent, '88 %');
+  assert.equal(rows[2].children[1].textContent, 'Cảnh báo BPM trên ngưỡng');
+  assert.equal(rows[2].children[3].textContent, '—');
+});
+
 test('overlapping clicks share one request and failures preserve the current page', async () => {
   let resolve, requests = 0;
   const {controller, element} = fixture(() => {

@@ -96,6 +96,25 @@ class SchemaInitializationTests(unittest.TestCase):
         self.assertIn(("modify", "readings"), self.metadata.changes)
         self.assertEqual(list(self.repository.readings.find()), [reading])
 
+    def test_previous_reading_validator_upgrades_without_rewriting_documents(self):
+        initialize_database(self.repository)
+        previous = self.metadata.options["readings"]["validator"]["$jsonSchema"]
+        previous["properties"]["event"]["enum"].remove("low_bpm")
+        del previous["properties"]["severity"]
+        del previous["properties"]["occurred_at"]
+        del previous["properties"]["signal_quality"]
+        old = Reading(1, "device-a", 1000, "telemetry").to_document()
+        self.repository.readings.insert_one(old)
+        with self.assertRaises(ValueError):
+            initialize_database(self.repository, check_only=True)
+        initialize_database(self.repository)
+        self.assertEqual(self.repository.readings.find_one({"_id": 1}), old)
+        self.assertIsNone(self.repository.dashboard_snapshot()["latest"]["signal_quality"])
+        self.assertTrue(initialize_database(self.repository, check_only=True)["ok"])
+        new = Reading(2, "device-a", 1001, "telemetry", signal_quality="noisy").to_document()
+        self.repository.readings.insert_one(new)
+        self.assertEqual(self.repository.dashboard_snapshot()["latest"]["signal_quality"], "noisy")
+
     def test_invalid_existing_data_or_foreign_validator_stops_before_metadata_changes(self):
         self.repository.readings.insert_one({"_id": 1, "bpm": 999})
         with self.assertRaises(ValueError):

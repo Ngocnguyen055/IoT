@@ -1,4 +1,6 @@
 :root {
+  --alert-warning-color: #ffd45d;
+  --alert-danger-color: #ff8795;
   font-family: system-ui,-apple-system,Segoe UI,Arial;
   color: #e9f0ff;
   background: #0b1221
@@ -133,11 +135,26 @@ button {
 }
 
 .event-button:hover { background: #1d2e47 }
+.alert-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px
+}
+.alert-legend li { display: flex; align-items: center; gap: 7px }
+.alert-legend li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor }
+.alert-legend .danger,.event-button.danger b,.event-location.danger h3 { color: var(--alert-danger-color) }
+.alert-legend .warning,.event-button.warning b,.event-location.warning h3 { color: var(--alert-warning-color) }
+.event-location.danger { border-color: var(--alert-danger-color) }
+.event-location.warning { border-color: var(--alert-warning-color) }
 .event-location-link { text-decoration: none }
 .event-location-link:hover { text-decoration: underline }
-.event-location { margin-top: 16px; padding: 16px; border: 1px solid #a87928; border-radius: 12px; background: #24283a }
+.event-location { margin-top: 16px; padding: 16px; border: 1px solid #556783; border-radius: 12px; background: #24283a }
 .event-location[hidden] { display: none }
-.event-location h3 { margin: 0; font-size: 16px; color: #ffda94 }
+.event-location h3 { margin: 0; font-size: 16px }
 .event-location button { padding: 8px 12px }
 .event-location p { line-height: 1.5 }
 
@@ -482,8 +499,8 @@ button:focus-visible,a:focus-visible,.history-table-wrap:focus-visible { outline
 .history-table tbody tr:hover { background: #1a2941 }
 .history-table .history-empty { text-align: center; padding: 44px; color: #a4b4ce }
 .event-badge { display: inline-block; padding: 6px 9px; border-radius: 7px; font-size: 12px; background: #173c53; color: #8cddff }
-.event-badge.danger { background: #4d2533; color: #ffb3bd }
-.event-badge.warning { background: #473722; color: #ffda94 }
+.event-badge.danger { background: #4d2533; color: var(--alert-danger-color) }
+.event-badge.warning { background: #473722; color: var(--alert-warning-color) }
 .history-pagination { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding-top: 20px }
 .history-pagination .muted { margin-left: 12px }
 .pagination-buttons { display: flex; gap: 10px }

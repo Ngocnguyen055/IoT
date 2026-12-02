@@ -12,6 +12,7 @@ config.local.json
 .env.*
 !.env.example
 firmware/ESP32_Firmware/device_config.local.h
+firmware/ESP32_Firmware/ppgnet_model.local.h
 .coverage
 htmlcov/
 node_modules/

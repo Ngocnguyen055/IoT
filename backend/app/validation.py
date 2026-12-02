@@ -1,6 +1,9 @@
 """Validate HTTP input as plain Python data, independently of Flask and storage."""
 
 from .models import EVENTS, MEASUREMENT_RANGES
+from .models.reading import ALERT_SEVERITIES, HEALTH_EVENTS, SIGNAL_QUALITIES
+
+MAX_EVENT_AGE_SECONDS = (2**32 - 1) // 1000
 
 class ValidationError(ValueError):
     """A request cannot be accepted under the current API contract."""
@@ -38,6 +41,21 @@ def telemetry_payload(payload):
     if not isinstance(event, str) or event not in EVENTS:
         raise ValidationError("bad event")
     result = {"device_id": device_identifier(payload.get("device_id", "")), "event": event}
+    signal_quality = payload.get("signal_quality")
+    if signal_quality is not None:
+        if not isinstance(signal_quality, str) or signal_quality not in SIGNAL_QUALITIES:
+            raise ValidationError("bad field: signal_quality")
+        result["signal_quality"] = signal_quality
+    severity = payload.get("severity")
+    if severity is not None:
+        if event not in HEALTH_EVENTS or not isinstance(severity, str) or severity not in ALERT_SEVERITIES:
+            raise ValidationError("bad field: severity")
+        result["severity"] = severity
+    age = payload.get("event_age_s")
+    if age is not None:
+        if event == "telemetry" or type(age) is not int or not 0 <= age <= MAX_EVENT_AGE_SECONDS:
+            raise ValidationError("bad field: event_age_s")
+        result["event_age_s"] = age
     for name in MEASUREMENT_RANGES:
         result[name] = finite_measurement(name, payload.get(name))
         if name == "lon" and (result["lat"] is None) != (result["lon"] is None):

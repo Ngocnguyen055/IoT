@@ -84,15 +84,16 @@ Script `Ket-noi-thiet-bi.cmd` tạo `device_config.local.h` chứa `DEVICE_ID`, 
 | --- | --- |
 | `telemetry` | Đến lượt gửi số đo định kỳ. |
 | `button` | Nút vừa chuyển sang LOW và đã qua hơn 250 ms kể từ lần nhấn được chấp nhận gần nhất. Giữ nút chỉ tạo một sự kiện cho lần nhấn đó. |
-| `high_bpm` | BPM hợp lệ và **lớn hơn 100** trong **3 kết quả tính liên tiếp**. |
-| `low_spo2` | SpO₂ hợp lệ và **nhỏ hơn 90%** trong **3 kết quả tính liên tiếp**. |
+| `low_bpm` | 40–59 BPM ở mức thường, dưới 40 BPM ở mức khẩn. |
+| `high_bpm` | 101–120 BPM ở mức thường, trên 120 BPM ở mức khẩn. |
+| `low_spo2` | 93–94% ở mức thường, từ 92% trở xuống ở mức khẩn. |
 | `remote` | ESP32 đọc được lệnh `LOCATE` và xếp bản tin phản hồi. |
 
-Hai cảnh báo sinh lý có bộ đếm riêng. Một kết quả bình thường hoặc không hợp lệ đưa bộ đếm tương ứng về 0. Firmware chỉ tạo một cảnh báo cho một đợt vượt ngưỡng liên tục và áp dụng khoảng chờ tối thiểu **120 giây** giữa hai lần báo cùng loại. Đây là các ngưỡng thử nghiệm của nguyên mẫu. [Điều kiện tạo sự kiện trong firmware](../firmware/ESP32_Firmware/ESP32_Firmware.ino)
+Mỗi loại cảnh báo có bộ theo dõi riêng. Mức thường cần **12 giây liên tục** với số đo hợp lệ. Nhãn nhiễu của PPGNet ngắt quá trình tích lũy mức thường. Mức khẩn được xếp gửi khi có **hai kết quả hợp lệ liên tiếp** cùng ở mức khẩn. Một đợt có thể nâng từ cảnh báo thường lên khẩn. Ngưỡng dùng cho nguyên mẫu ở tình huống người trưởng thành đang nghỉ. [Các mốc và bộ theo dõi trong firmware](../firmware/ESP32_Firmware/health_alerts.h)
 
-Khi xếp sự kiện, ESP32 **chụp JSON ngay lúc đó**. Nếu người dùng rút tay trong lúc chờ gửi, số đo đã chụp của sự kiện vẫn còn. Hàng đợi chứa tối đa **8** sự kiện trong RAM và gửi theo thứ tự xếp. Mỗi lần bấm hợp lệ có thể tạo một mục `button` riêng. Với các loại sự kiện khác, nếu đã có một mục cùng loại đang chờ thì firmware bỏ qua lần xếp trùng.
+Khi xếp sự kiện, ESP32 **chụp JSON ngay lúc đó**. Nếu người dùng rút tay trong lúc chờ gửi, số đo đã chụp vẫn còn. Hàng đợi chứa tối đa **8** mục trong RAM, dành hai chỗ cuối cho SOS hoặc mức khẩn. Với sự kiện tự động, mục cùng loại và cùng mức đang chờ được dùng lại.
 
-Khi đủ điều kiện thử gửi, sự kiện đứng đầu hàng đợi được xử lý trước bản tin định kỳ và lượt hỏi lệnh. Các lần bắt đầu thử gửi sự kiện cách nhau khoảng 15 giây trở lên theo lịch firmware. Nếu POST lỗi, bản tin sự kiện còn trong RAM để thử lại. Nếu nhận 2xx, ESP32 bỏ mục đầu hàng đợi. Hàng đợi có thể đầy khi mất kết nối kéo dài và sẽ mất khi ESP32 mất nguồn hoặc khởi động lại. Bản tin định kỳ được tạo theo từng lượt gửi.
+Firmware ưu tiên SOS bấm tay, sau đó đến cảnh báo khẩn rồi các sự kiện còn lại. Trong cùng mức ưu tiên, mục đủ điều kiện gửi lâu nhất được chọn trước. Nếu POST lỗi, mục đó chờ ít nhất 15 giây trước khi thử lại. Nếu nhận 2xx, ESP32 bỏ đúng mục đã gửi. Hàng đợi có thể đầy khi mất kết nối kéo dài và sẽ mất khi ESP32 mất nguồn hoặc khởi động lại.
 
 ### 4.4. Bản tin minh họa
 
@@ -102,6 +103,7 @@ Ví dụ cho `POST /api/device/telemetry` với `Content-Type: application/json`
 {
   "device_id": "ngoc-01",
   "event": "button",
+  "event_age_s": 2,
   "lat": null,
   "lon": null,
   "gps_satellites": 0,
@@ -113,7 +115,7 @@ Ví dụ cho `POST /api/device/telemetry` với `Content-Type: application/json`
 }
 ```
 
-`device_id` nhận diện thiết bị, `event` nêu lý do gửi, `lat` và `lon` là vĩ độ và kinh độ tính bằng độ. `bpm` là số nhịp mỗi phút, `spo2` và `battery_pct` tính theo phần trăm, `battery_voltage` tính bằng V, `current_ma` tính bằng mA. `null` biểu thị chưa có số đo hợp lệ, còn 0 là một giá trị được giữ nguyên. Flask bổ sung `ts` theo thời điểm nhận, đơn vị Unix giây. Vì vậy, khi SOS phải chờ mạng, thời gian trên web có thể muộn hơn lúc bấm nút. [Hợp đồng API](api-contract.md) · [Mô hình bản tin](../backend/app/models/reading.py)
+`device_id` nhận diện thiết bị, `event` nêu lý do gửi, `lat` và `lon` là vĩ độ và kinh độ tính bằng độ. `bpm` là số nhịp mỗi phút, `spo2` và `battery_pct` tính theo phần trăm, `battery_voltage` tính bằng V, `current_ma` tính bằng mA. `null` biểu thị chưa có số đo hợp lệ. Flask gán `ts` theo giờ nhận. Nếu có `event_age_s`, Flask trừ thời gian chờ trên thiết bị để ước tính `occurred_at` cho web. Cả hai mốc đều lưu theo Unix giây. [Hợp đồng API](api-contract.md) · [Mô hình bản tin](../backend/app/models/reading.py)
 
 ## 5. Luồng lệnh định vị từ web
 
@@ -165,7 +167,7 @@ sequenceDiagram
 | Màn hình hoặc thao tác | API và hành vi |
 | --- | --- |
 | **Trang chủ** | `GET /api/dashboard` mỗi **5 giây** để lấy số đo cuối, tối đa **8** sự kiện mới nhất, vị trí cuối có tọa độ và trạng thái lệnh. Bản tin cuối cũ hơn **90 giây** thì giao diện báo thiết bị có thể ngoại tuyến. |
-| **Lịch sử** | `GET /api/alerts` lấy tối đa **20 sự kiện/trang**. Gồm SOS, hai loại cảnh báo sinh lý và phản hồi định vị. Bản tin định kỳ vẫn lưu trong `readings`. Nút Trước/Sau dùng ID làm mốc phân trang. `snapshot` giữ mốc sự kiện mới nhất của lượt xem để bản tin đến sau không làm xê dịch trang đang xem. |
+| **Lịch sử** | `GET /api/alerts` lấy tối đa **20 sự kiện/trang**. Gồm SOS, nhịp tim thấp/cao, SpO₂ thấp và phản hồi định vị. Nút Trước/Sau dùng ID làm mốc phân trang. `snapshot` giữ mốc sự kiện mới nhất của lượt xem khi có bản tin đến sau. |
 | **Xem vị trí sự kiện** | `GET /api/alerts/<reading_id>` đọc đúng bản ghi đã chọn. Có tọa độ thì Leaflet vẽ điểm màu cam tại vị trí lưu cùng sự kiện. Thiếu tọa độ thì khung thông tin báo thiếu GPS. |
 | **Vị trí hiện tại và hành trình** | Ghim vị trí mới nhất dùng tọa độ hợp lệ gần nhất đã lưu. Web đánh dấu độ mới theo mốc **300 giây**. `GET /api/track` lấy tối đa **1.000 điểm** có đủ tọa độ của thiết bị cho khoảng **1, 6, 24 hoặc 72 giờ** trên giao diện. Leaflet tách đoạn nếu hai điểm cách nhau hơn **120 giây**. |
 
@@ -199,7 +201,7 @@ Ghim vị trí cuối, điểm màu cam của sự kiện và đường hành tr
 
 - **Nếu 4G chập chờn, SOS có lên web ngay không?** Bản tin chờ trong RAM đến lượt gửi và chỉ bị bỏ khỏi hàng đợi khi thiết bị nhận thành công HTTP 2xx. Độ trễ còn phụ thuộc vào lần thử lại, thời gian gửi và lượt làm mới web. Nếu cắt nguồn ESP32 trước khi gửi xong, bản tin còn trong RAM sẽ mất.
 - **Nếu server đã lưu nhưng modem mất phản hồi thì sao?** ESP32 có thể gửi lại cùng nội dung vì chưa thấy mã thành công. Backend cấp ID theo mỗi lần ghi và thiết kế hiện tại chưa có mã sự kiện từ thiết bị để loại trùng một lần gửi.
-- **Thời gian trên web là lúc bấm SOS hay lúc server nhận?** Đó là giờ server nhận. Số đo của SOS được đóng gói lúc xếp sự kiện, vì vậy số đo có thể phản ánh một thời điểm sớm hơn giờ hiển thị nếu việc gửi bị chậm.
+- **Thời gian trên web là lúc bấm SOS hay lúc server nhận?** Với firmware mới, web dùng thời điểm phát sinh ước tính từ thời gian bản tin chờ trên ESP32. Với bản tin cũ, web dùng giờ server nhận. BPM, SpO₂ và tọa độ của sự kiện được chụp lúc xếp hàng.
 - **Vì sao có ghim GPS trên bản đồ mà sự kiện này lại trống vị trí?** Ghim lấy vị trí hợp lệ gần nhất, còn một cảnh báo giữ đúng tọa độ trong bản tin của nó. Hai dữ liệu có thể đến từ hai bản tin khác nhau.
 - **Người theo dõi có thể chủ động lấy tọa độ bằng cách nào?** Bấm **Yêu cầu định vị** để server ghi lệnh chờ. ESP32 nhận lệnh ở lượt hỏi tiếp theo rồi trả bản tin `remote`. Tọa độ đi kèm nếu GPS đang có dữ liệu đủ mới.
 - **Vì sao phần trăm pin thay đổi dù mới đo cách nhau vài giây?** Dòng tải hoặc việc sạc có thể làm điện áp thay đổi. Firmware dùng chính điện áp đó để tra bảng và nội suy, nên phần trăm chỉ dùng để theo dõi tương đối trong mô hình.

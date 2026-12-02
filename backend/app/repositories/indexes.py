@@ -5,7 +5,8 @@ from copy import deepcopy
 from ..alerts import alert_filter
 
 
-ALERT_INDEX = "idx_readings_alerts_id"
+# The previous partial index has a different event filter.
+ALERT_INDEX = "idx_readings_alerts_id_v2"
 LOCATION_INDEX = "idx_readings_location_id"
 DEVICE_LOCATION_INDEX = "idx_readings_device_location_id"
 GPS_FILTER = {"lat": {"$type": "number"}, "lon": {"$type": "number"}}

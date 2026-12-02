@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 import sqlite3
 
-from ..models import READING_FIELDS
+from ..models import READING_FIELDS, Reading
+from ..models.reading import OPTIONAL_READING_FIELDS
 
 
 class MigrationError(RuntimeError):
@@ -40,9 +41,20 @@ def read_snapshot(path):
             connection.execute("BEGIN")
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MigrationError("SQLite integrity check failed")
-            columns = ",".join(("id", *READING_FIELDS))
-            rows = connection.execute(f"SELECT {columns} FROM readings ORDER BY id").fetchall()
-            readings = tuple({"_id": row["id"], **{key: row[key] for key in READING_FIELDS}} for row in rows)
+            stored_columns = {row["name"] for row in connection.execute("PRAGMA table_info(readings)")}
+            metadata_fields = tuple(field for field in OPTIONAL_READING_FIELDS if field in stored_columns)
+            columns = ",".join(("id", *READING_FIELDS, *metadata_fields))
+            readings = []
+            for row in connection.execute(f"SELECT {columns} FROM readings ORDER BY id"):
+                document = {"_id": row["id"], **{key: row[key] for key in READING_FIELDS}}
+                metadata = {field: row[field] for field in metadata_fields if row[field] is not None}
+                if metadata:
+                    document.update(metadata)
+                    try:
+                        Reading.from_document(document, strict=True)
+                    except ValueError as error:
+                        raise MigrationError("SQLite contains invalid optional reading data") from error
+                readings.append(document)
             commands = tuple({"_id": row["device_id"], "cmd": row["cmd"]} for row in connection.execute("SELECT device_id,cmd FROM commands ORDER BY device_id"))
             row = connection.execute("SELECT seq FROM sqlite_sequence WHERE name='readings'").fetchone()
             sequence = row[0] if row else 0
@@ -57,7 +69,7 @@ def read_snapshot(path):
         raise MigrationError("SQLite commands contain an unsupported device or command")
     if not isinstance(sequence, int) or sequence < 0:
         raise MigrationError("SQLite readings sequence must be a nonnegative integer")
-    snapshot = Snapshot(readings, commands, max(sequence, readings[-1]["_id"] if readings else 0))
+    snapshot = Snapshot(tuple(readings), commands, max(sequence, readings[-1]["_id"] if readings else 0))
     try:
         snapshot.fingerprint
     except (ValueError, TypeError):

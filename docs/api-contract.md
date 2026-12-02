@@ -36,19 +36,23 @@ Thiết bị gửi JSON object, dùng xác thực bằng khóa thiết bị. Ví
 | Trường | Hành vi/giới hạn hiện tại |
 |---|---|
 | `device_id` | Chuỗi sau khi chuyển kiểu; độ dài 1–64; thiếu bị từ chối |
-| `event` | `telemetry` (mặc định), `button`, `high_bpm`, `low_spo2`, `remote` |
+| `event` | `telemetry` (mặc định), `button`, `low_bpm`, `high_bpm`, `low_spo2`, `remote` |
 | `lat`, `lon` | Cùng có giá trị hoặc cùng null; vĩ độ −90…90, kinh độ −180…180 |
 | `gps_satellites` | 0…100 |
 | `bpm` | 0…300 |
 | `spo2`, `battery_pct` | 0…100 |
 | `battery_voltage` | 0…100 V; đây là giới hạn API hiện tại, không phải thang pin LiPo |
 | `current_ma` | −10000…10000 mA |
+| `signal_quality` | Tùy chọn. `clean` hoặc `noisy` là kết quả PPGNet trên thiết bị. Bỏ trống hoặc `null` nếu thiết bị chưa có kết quả. API dashboard trả `null` cho bản tin cũ. |
+| `severity` | Tùy chọn cho `low_bpm`, `high_bpm` và `low_spo2`. `warning` là cảnh báo thường và `urgent` là cảnh báo khẩn. Bản tin cũ có thể thiếu trường. |
+| `event_age_s` | Tùy chọn cho sự kiện. Số giây nguyên từ khi ESP32 xếp sự kiện đến khi bắt đầu gửi. Backend dùng để ước tính `occurred_at` theo Unix giây. |
 
 Các chỉ số không gửi hoặc gửi null được lưu thành null; số 0 được giữ nguyên. Hiện API chuyển chuỗi số hợp lệ thành số. NaN/Infinity và giá trị ngoài giới hạn bị từ chối. Trường lạ được bỏ qua.
 
 - Thành công: HTTP 200, `{"ok":true}`.
 - JSON sai dạng hoặc trường không hợp lệ: HTTP 400, `{"error":"..."}`.
 - `ts` do backend gán bằng thời điểm nhận, đơn vị Unix giây; giá trị `ts` do thiết bị gửi không được dùng.
+- Kết quả đọc sự kiện trả `occurred_at` nếu có thời gian ước tính. Với dữ liệu cũ trường này là `null` và web hiển thị `ts`. Số đo và vị trí vẫn là bản chụp lúc ESP32 tạo sự kiện.
 - ID số tăng dần do cơ sở dữ liệu cấp.
 - `event=remote` được lưu thành công sẽ đưa lệnh của thiết bị đó về `NONE` trong cùng transaction.
 
@@ -92,7 +96,7 @@ Dùng session admin. Các trường giống `/api/status`, nhưng không có `hi
 
 ## `GET /api/alerts`
 
-Dùng session admin. Chỉ lấy sự kiện `button`, `high_bpm`, `low_spo2`, `remote`; xếp theo ID giảm dần. Mỗi lần trả tối đa **20** dòng, không nhận tham số tăng kích thước trang.
+Dùng session admin. Lấy `button`, `low_bpm`, `high_bpm`, `low_spo2` và `remote` theo ID giảm dần. Mỗi lần trả tối đa **20** dòng.
 
 Lần đầu gọi không có query string. Phản hồi:
 
@@ -120,7 +124,7 @@ Khi có dữ liệu, `items` có cùng trường như một dòng số đo của
 
 ## `GET /api/alerts/<reading_id>`
 
-Dùng session admin. Đọc đúng một sự kiện theo ID, kể cả khi đã nằm ngoài 8 sự kiện của Trang chủ hoặc khoảng lịch sử GPS đang chọn. Trả 200, `{"item": <dòng số đo>}` với cùng trường như `/api/status`. Chỉ chấp nhận bốn loại sự kiện của `/api/alerts`; ID không tồn tại hoặc trỏ tới telemetry trả 404 JSON. ID phải là số nguyên ASCII 1…2⁶³−1; sai định dạng/phạm vi trả 400. Khóa thiết bị không thay thế được session admin.
+Dùng session admin. Đọc đúng một sự kiện theo ID, kể cả khi đã nằm ngoài 8 sự kiện của Trang chủ hoặc khoảng lịch sử GPS đang chọn. Trả 200, `{"item": <dòng số đo>}` với cùng trường như `/api/status`. Chấp nhận các loại sự kiện của `/api/alerts`. ID không tồn tại hoặc trỏ tới telemetry trả 404 JSON. ID phải là số nguyên ASCII 1…2⁶³−1. Sai định dạng hoặc phạm vi trả 400. Khóa thiết bị không thay thế được session admin.
 
 Tọa độ và thời gian là giá trị đã lưu cùng sự kiện. Khi lat/lon null, API giữ null; không thay bằng vị trí mới nhất. MongoDB đọc theo khóa `_id`, SQLite đọc theo khóa chính `id`; không tải toàn bộ lịch sử để tìm sự kiện. Đây là API chỉ đọc, không tạo bản tin, không sửa lệnh thiết bị và không yêu cầu schema/index mới.
 

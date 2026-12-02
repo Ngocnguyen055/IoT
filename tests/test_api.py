@@ -121,13 +121,43 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(reading["current_ma"], 0)
 
     def test_all_event_types_and_alerts(self):
-        events = ("telemetry", "button", "high_bpm", "low_spo2", "remote")
+        events = ("telemetry", "button", "low_bpm", "high_bpm", "low_spo2", "remote")
         for event in events:
             self.assertEqual(self.post_reading(event=event).status_code, 200)
         self.login()
         status = self.client.get("/api/status").json
         self.assertEqual([r["event"] for r in status["history"]], list(reversed(events)))
         self.assertEqual([r["event"] for r in status["alerts"]], list(reversed(events[1:])))
+
+    def test_signal_quality_is_optional_and_round_trips_into_dashboard(self):
+        self.login()
+        for quality in ("clean", "noisy", None):
+            with self.subTest(quality=quality):
+                self.assertEqual(self.post_reading(signal_quality=quality).status_code, 200)
+                latest = self.client.get("/api/dashboard").json["latest"]
+                self.assertEqual(latest["signal_quality"], quality)
+                self.assertEqual(latest["bpm"], 72)
+        for invalid in ("unknown", [], 1, True):
+            with self.subTest(quality=invalid):
+                self.assertEqual(self.post_reading(signal_quality=invalid).status_code, 400)
+
+    def test_urgent_low_bpm_preserves_event_time_and_measurements(self):
+        self.login()
+        response = self.post_reading(event="low_bpm", severity="urgent", event_age_s=90, bpm=39,
+                                     spo2=96, lat=21, lon=105)
+        self.assertEqual(response.status_code, 200)
+        alert = self.client.get("/api/dashboard").json["alerts"][0]
+        self.assertEqual((alert["event"], alert["severity"], alert["bpm"]), ("low_bpm", "urgent", 39))
+        self.assertEqual((alert["lat"], alert["lon"], alert["spo2"]), (21, 105, 96))
+        self.assertEqual(alert["ts"] - alert["occurred_at"], 90)
+        self.assertEqual(self.client.get(f"/api/alerts/{alert['id']}").json["item"], alert)
+        for invalid in (
+            {"event": "telemetry", "severity": "urgent"}, {"event": "button", "severity": "warning"},
+            {"event": "low_bpm", "severity": []}, {"event": "low_bpm", "severity": "critical"},
+            {"event": "telemetry", "event_age_s": 0}, {"event": "low_bpm", "event_age_s": -1},
+            {"event": "low_bpm", "event_age_s": True}, {"event": "low_bpm", "event_age_s": 2**32},
+        ):
+            self.assertEqual(self.post_reading(**invalid).status_code, 400)
 
     def test_invalid_json_and_event_are_rejected(self):
         for payload in (None, [], "text", 42):

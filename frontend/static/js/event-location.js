@@ -1,5 +1,5 @@
 import {LoginRequiredError} from './api.js';
-import {eventTitle} from './alerts.js';
+import {eventLabel, eventStyle, eventTime} from './alerts.js';
 import {coordinates, formatTime} from './format.js';
 
 export function createEventLocation({root, api, map, search = ''}) {
@@ -18,8 +18,11 @@ export function createEventLocation({root, api, map, search = ''}) {
   }
 
   function render(item) {
-    title.textContent = eventTitle(item.event);
-    time.textContent = `${formatTime(item.ts)} · Thiết bị: ${item.device_id}`;
+    panel.className = 'event-location' + eventStyle(item);
+    title.textContent = eventLabel(item);
+    const timestamp = formatTime(eventTime(item));
+    const estimate = item.occurred_at == null ? '' : 'Thời điểm phát sinh ước tính · ';
+    time.textContent = `${estimate}${timestamp} · Thiết bị: ${item.device_id}`;
     const position = coordinates(item);
     googleMaps.hidden = !position;
     if (!position) {
@@ -29,8 +32,8 @@ export function createEventLocation({root, api, map, search = ''}) {
       const text = position.map(value => value.toFixed(6)).join(', ');
       const popup = root.createElement('div');
       const heading = root.createElement('b'), details = root.createElement('p');
-      heading.textContent = eventTitle(item.event);
-      details.textContent = `${formatTime(item.ts)} · ${item.device_id} · ${text}`;
+      heading.textContent = eventLabel(item);
+      details.textContent = `${timestamp} · ${item.device_id} · ${text}`;
       popup.append(heading, details);
       const shown = map.showEvent(item, popup);
       message.textContent = `Tọa độ tại thời điểm sự kiện: ${text}. ` + (shown
@@ -43,6 +46,7 @@ export function createEventLocation({root, api, map, search = ''}) {
 
   function error(text) {
     map.clearEvent();
+    panel.className = 'event-location';
     title.textContent = 'Vị trí sự kiện';
     time.textContent = '';
     googleMaps.hidden = true;
@@ -69,6 +73,7 @@ export function createEventLocation({root, api, map, search = ''}) {
         error('Liên kết sự kiện không hợp lệ.');
         return;
       }
+      panel.className = 'event-location';
       title.textContent = 'Vị trí sự kiện';
       time.textContent = '';
       googleMaps.hidden = true;

@@ -87,6 +87,9 @@
       <article class="panel">
         <h2>Trạng thái thiết bị</h2>
         <p><b>Thiết bị:</b> <span id="device">—</span></p>
+        <p><b>Chất lượng tín hiệu PPG (Edge AI):</b>
+          <span id="signalQuality" role="status">Chưa có kết quả</span>
+        </p>
         <p><b>Vệ tinh:</b> <span id="sat">—</span></p>
         <p><b>Dòng điện:</b> <span id="current">—</span> mA</p>
         <p><b>Gói dữ liệu cuối:</b> <span id="time">—</span></p>
@@ -97,6 +100,7 @@
           <a class="text-link" href="{{ url_for('web.history') }}">Xem tất cả →</a>
         </div>
         <p class="muted">Tối đa 8 sự kiện mới nhất</p>
+        {% include "alert_legend.html" %}
         <p class="muted">Bấm vào sự kiện để xem vị trí đã ghi nhận.</p>
         <div id="alerts">Chưa có sự kiện</div>
       </article>

@@ -23,7 +23,7 @@ def run(command):
 def create_fixtures(source):
     battery = source[source.index("float estimateLiPoPercent("):source.index("\nvoid readBattery() {")]
     queue_globals = source[source.index("const uint8_t QUEUE_MAX="):source.index("bool modemReady=")]
-    queue_functions = source[source.index("void queueEvent("):source.index("void gpsPump()")]
+    queue_functions = source[source.index("bool queueEvent("):source.index("void gpsPump()")]
     at_reader = source[source.index("String readAT("):source.index("\nbool hasOK(")]
     fixture = r'''
 #include <cassert>
@@ -32,6 +32,7 @@ def create_fixtures(source):
 #include <string>
 #include <vector>
 #include "../../firmware/ESP32_Firmware/modem_protocol.h"
+#include "../../firmware/ESP32_Firmware/health_alerts.h"
 using std::isfinite;
 ''' + battery + r'''
 namespace QueueFixture {
@@ -42,29 +43,47 @@ struct QuietSerial {
 } Serial;
 std::string payload;
 int snapshots = 0;
+uint32_t clockMs = 1000;
+constexpr uint32_t RETRY_MS = 15000;
+uint32_t millis() { return clockMs; }
 String makeJson(const String&) { ++snapshots; return payload; }
 ''' + queue_globals + queue_functions + r'''
 }
 void testQueuedSnapshots() {
   using namespace QueueFixture;
+  using HealthAlerts::Level;
   payload = "{\"bpm\":123,\"spo2\":98}";
-  queueEvent("high_bpm");
+  assert(queueEvent("high_bpm", Level::Warning));
+  assert(alerts[0].detectedAt == clockMs);
   payload = "{\"bpm\":null,\"spo2\":null}";
   assert(alerts[0].body == "{\"bpm\":123,\"spo2\":98}");
-  queueEvent("high_bpm");
+  queueEvent("high_bpm", Level::Warning);
   assert(alertCount == 1 && snapshots == 1);
+  assert(queueEvent("high_bpm", Level::Urgent));
   queueEvent("button");
   payload = "{\"bpm\":80}";
   queueEvent("button");
-  assert(alertCount == 3);
+  assert(alertCount == 4);
   assert(alerts[1].body == "{\"bpm\":null,\"spo2\":null}");
-  assert(alerts[2].body == "{\"bpm\":80}");
-  removeEvent();
-  assert(alertCount == 2 && alerts[0].reason == "button");
+  assert(alerts[3].body == "{\"bpm\":80}");
+  assert(nextEvent(clockMs) == 2);
+  removeEvent(2);
+  assert(alertCount == 3 && alerts[0].level == Level::Warning);
+  alerts[2].attempted = true;
+  alerts[2].lastAttempt = clockMs;
+  assert(nextEvent(clockMs) == 1);
+  assert(nextEvent(clockMs + RETRY_MS) == 2);
   while (alertCount < QUEUE_MAX) queueEvent("button");
   const String first = alerts[0].body;
   queueEvent("button");
   assert(alertCount == QUEUE_MAX && alerts[0].body == first);
+  alertCount = 0;
+  for (const auto* reason : {"low_bpm", "high_bpm", "low_spo2", "remote", "test-a", "test-b"}) {
+    assert(queueEvent(reason, Level::Warning));
+  }
+  assert(!queueEvent("test-c", Level::Warning));
+  assert(queueEvent("low_spo2", Level::Urgent));
+  assert(queueEvent("button"));
 }
 namespace AtFixture {
 class String : public std::string {
