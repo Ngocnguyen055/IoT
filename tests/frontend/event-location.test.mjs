@@ -47,7 +47,7 @@ test('events without GPS explain the missing location and never reuse the latest
   assert.equal(selectedPin.removed, true);
   assert.equal(calls.circleLayers.length, 1);
   assert.equal(calls.views.length, views);
-  assert.match(element('eventLocationMessage').textContent, /Không có tọa độ GPS/);
+  assert.match(element('eventLocationMessage').textContent, /Chưa có tọa độ/);
   assert.equal(element('eventGoogleMaps').hidden, true);
   assert.deepEqual(calls.markers[0].position, [21, 105]);
 });
@@ -113,4 +113,34 @@ test('cached older HTML without the event panel does not break the dashboard', a
   const selection = createEventLocation({root: documentFixture('login.html'), api: {}, map: {}, search: '?event=12'});
   selection.select(event());
   await selection.openLinked();
+});
+
+test('SOS waveform can arrive later and is drawn from stored samples for the selected SOS', async () => {
+  let waveform = null;
+  const requested = [], line = [];
+  const {selection, element} = fixture({api: {sosWaveform: async id => {
+    requested.push(id);
+    return {waveform};
+  }}});
+  const chart = element('sosWaveformChart');
+  Object.assign(chart, {width: 640, height: 220, getContext: () => ({
+    clearRect() {}, fillText() {}, beginPath() {}, moveTo() {}, stroke() {},
+    lineTo(x, y) { line.push([x, y]); },
+  })});
+  await selection.select(event());
+  assert.equal(element('sosWaveform').hidden, false);
+  assert.equal(chart.hidden, true);
+  assert.match(element('sosWaveformStatus').textContent, /Chưa có dạng sóng/);
+
+  waveform = {samples: Array.from({length: 126}, (_, i) => 80000 + i), age_ms: 20,
+    sample_rate_hz: 25, quality: 'noisy'};
+  await element('reloadSosWaveform').emit('click');
+  assert.equal(chart.hidden, false);
+  assert.match(element('sosWaveformStatus').textContent, /ESP32.*có nhiễu/);
+  assert.equal(line.length, 5 + 6 + 125);
+  assert.ok(line.at(-1)[0] < 614);
+  assert.ok(line.at(-1)[1] < line.at(-2)[1]);
+  await selection.select(event({id: 13, event: 'remote'}));
+  assert.equal(element('sosWaveform').hidden, true);
+  assert.deepEqual(requested, [12, 12]);
 });

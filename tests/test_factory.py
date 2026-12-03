@@ -66,7 +66,7 @@ class FactoryTests(unittest.TestCase):
                 with self.subTest(changes=changes), self.assertRaises(ValueError):
                     self.app(**changes)
 
-    def test_api_urls_and_methods_match_the_original_contract(self):
+    def test_api_urls_and_methods_match_the_contract(self):
         rules = {(rule.rule, method) for rule in self.app().url_map.iter_rules()
                  for method in rule.methods - {"OPTIONS", "HEAD"}}
         self.assertEqual(rules, {
@@ -75,6 +75,9 @@ class FactoryTests(unittest.TestCase):
             ("/api/device/command", "GET"), ("/api/status", "GET"), ("/api/track", "GET"),
             ("/api/command", "POST"), ("/api/dashboard", "GET"), ("/api/alerts", "GET"),
             ("/api/alerts/<reading_id>", "GET"),
+            ("/api/device/sos-waveform/<reading_id>", "POST"), ("/api/alerts/<reading_id>/waveform", "GET"),
+            ("/api/phone/location", "POST"),
+            ("/api/location", "POST"),
         })
 
     def test_unusual_json_returns_400_without_saving_readings(self):

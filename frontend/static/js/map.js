@@ -66,7 +66,7 @@ export function createMapView(root, leaflet = globalThis.L, {ResizeObserverImpl 
       if (!position) return;
       if (pin) pin.setLatLng(position);
       else pin = leaflet.marker(position).addTo(map);
-      pin.bindPopup(`<b>Vị trí GPS gần nhất</b><br>${position[0].toFixed(6)}, ${position[1].toFixed(6)}<br>${formatTime(point.ts)}`);
+      pin.bindPopup(`<b>Vị trí gần nhất</b><br>${position[0].toFixed(6)}, ${position[1].toFixed(6)}<br>${formatTime(point.ts)}`);
       if (!firstPositionShown) {
         map.setView(position, 16);
         firstPositionShown = true;

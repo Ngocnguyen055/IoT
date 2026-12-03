@@ -36,6 +36,7 @@ class HistoryQueryCheckTests(unittest.TestCase):
         settings = {"MONGODB_URI": "mongodb://localhost/", "MONGODB_DATABASE": "application_data", "MONGODB_TIMEOUT_MS": 5000}
         with patch.object(check, "MongoClient", return_value=control), \
              patch.object(control.admin, "command", return_value={"ok": 1, "setName": "mock"}), \
+             patch.object(mongomock.collection.Collection, "options", return_value={}, create=True), \
              patch.object(check, "initialize_database", side_effect=lambda repo: repo._initialize_storage()), \
              patch.object(MongoDBRepository, "_with_transaction", lambda self, operation: operation(None)), \
              patch.object(check, "explain_query", return_value=fake_plan):

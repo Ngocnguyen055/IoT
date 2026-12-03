@@ -21,9 +21,9 @@ export function createLocationView(root, map, {clipboard = globalThis.navigator?
       const position = coordinates(point);
       const state = element('locationState');
       if (!position) {
-        state.textContent = 'Chưa có GPS Fix';
+        state.textContent = 'Chưa có tọa độ';
         state.className = 'location-tag none';
-        element('position').textContent = 'Chưa ghi nhận được tọa độ GPS hợp lệ.';
+        element('position').textContent = 'Chưa ghi nhận được tọa độ hợp lệ.';
         element('locationTime').textContent = 'Thời gian cập nhật: —';
         element('googleMaps').hidden = true;
         element('copyCoords').disabled = true;
@@ -32,7 +32,7 @@ export function createLocationView(root, map, {clipboard = globalThis.navigator?
       }
       const age = Math.max(0, now - point.ts);
       const fresh = age <= LOCATION_FRESH_SECONDS;
-      state.textContent = fresh ? 'Đã có vị trí' : 'Vị trí cũ';
+      state.textContent = fresh ? 'Có tọa độ' : 'Vị trí cũ';
       state.className = 'location-tag ' + (fresh ? 'current' : 'stale');
       savedCoordinates = `${position[0].toFixed(6)}, ${position[1].toFixed(6)}`;
       element('position').textContent = `Tọa độ: ${savedCoordinates}`;

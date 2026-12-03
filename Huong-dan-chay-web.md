@@ -13,7 +13,7 @@ Nếu chưa nhận bản tin từ thiết bị, trang web sẽ báo **Chưa có 
 
 Thanh điều hướng bên trái có **Trang chủ** và **Lịch sử** (màn hình nhỏ hiển thị ở phía trên). Trang chủ giữ số đo trực tiếp và tối đa 8 sự kiện mới nhất. Lịch sử có 20 sự kiện mỗi trang: **Sau →** xem cũ hơn, **← Trước** quay về mới hơn, **Về mới nhất** cập nhật lại từ đầu. Các số đo trong bảng là số đo được lưu cùng sự kiện đó.
 
-Bấm một cảnh báo ở Trang chủ hoặc tên sự kiện/tọa độ trong Lịch sử để xem vị trí đã lưu. Sự kiện có GPS được đánh dấu màu cam trên bản đồ, tách khỏi ghim vị trí mới nhất của thiết bị. Nếu mục đó ghi **Không có GPS fix**, web chỉ báo chưa có tọa độ tại thời điểm sự kiện. Bấm **Đóng** để bỏ điểm đang chọn hoặc **Về vị trí hiện tại** để xem ghim thiết bị.
+Bấm một cảnh báo ở Trang chủ hoặc tên sự kiện/tọa độ trong Lịch sử để xem vị trí đã lưu. Sự kiện có tọa độ được đánh dấu màu cam trên bản đồ, tách khỏi ghim vị trí mới nhất. Nhãn **Chưa có tọa độ** cho biết sự kiện thiếu vị trí. Bấm **Đóng** để bỏ điểm đang chọn hoặc **Về vị trí hiện tại** để xem ghim gần nhất.
 
 Sau lần cập nhật có tính năng Lịch sử, dừng web/thiết bị, chạy **Kiem-tra-lich-su.cmd**, đợi **KIEM TRA LICH SU DAT** rồi mở web lại. Thử truy vấn dùng database tạm trên Atlas và tự dọn sau khi chạy; công cụ chỉ bổ sung index vào database đang dùng. Không cần nạp lại ESP32 cho thay đổi giao diện này. Xem [hướng dẫn lịch sử](docs/alert-history.md).
 
@@ -54,7 +54,25 @@ Cloudflare tạo đường truy cập web qua Internet. Mật khẩu và khóa �
 
 Nguồn tải và cách hoạt động: [Cloudflare Downloads](https://developers.cloudflare.com/tunnel/downloads/), [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
 
-Theo mã firmware hiện có, thiết bị gửi chỉ số khoảng mỗi 15 giây, còn web tải dữ liệu mỗi 5 giây. Thực tế có thể lâu hơn do mạng 4G. GPS cần bắt được vệ tinh; web chạy được không có nghĩa là GPS đã có vị trí.
+Theo mã firmware hiện có, thiết bị gửi chỉ số khoảng mỗi 15 giây, còn web tải dữ liệu mỗi 5 giây. Thực tế có thể lâu hơn do mạng 4G.
+
+## Kiểm tra tọa độ và hành trình
+
+ESP32 đọc dữ liệu NMEA từ bộ thu NEO-6M qua UART. Khi có tọa độ hợp lệ và đủ mới, firmware gửi tọa độ cùng bản tin. Để kiểm tra riêng bộ thu, dùng [sketch kiểm tra GPS](firmware/KiemTra_GPS/HUONG-DAN.md).
+
+Trên **Trang chủ**, xem thời gian cập nhật của ghim **Vị trí gần nhất**. Bật **Hiện đường đi** và chọn khoảng thời gian để xem hành trình. Bấm một cảnh báo để xem tọa độ đã lưu cùng sự kiện.
+
+## Lưu trữ và chuyển dữ liệu vị trí
+
+MongoDB lưu điểm hành trình trong `readings` với `event` là `location`. Bản tin SOS và bản tin số đo có thể lưu trực tiếp `lat`, `lon`, `gps_satellites` và `location_ts` trong document của mình. Khi khởi động bản mới, web kiểm tra và chuyển dữ liệu vị trí cũ vào `readings` trước khi phục vụ API.
+
+Để dọn hai collection cũ, dừng web rồi chạy lệnh sau. Công cụ đối chiếu các điểm và vị trí sự kiện trong `readings`, lưu bản sao trong `.runtime/backups/` rồi mới xóa hai collection cũ.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.consolidate_locations --remove-legacy
+```
+
+Sau đó mở lại **Chay-web.cmd** và kiểm tra hành trình cùng một SOS cũ đã có tọa độ.
 
 # Những file cần giữ
 

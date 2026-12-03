@@ -4,6 +4,9 @@ from .models import COLLECTION_MODELS, Reading
 from .repositories.indexes import verify_reading_indexes
 
 
+APPLICATION_COLLECTIONS = (*COLLECTION_MODELS, "sos_waveforms")
+
+
 def collection_options(database):
     return {row["name"]: row.get("options", {}) for row in database.list_collections()
             if row["name"] in COLLECTION_MODELS}

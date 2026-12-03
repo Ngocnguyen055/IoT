@@ -5,10 +5,12 @@
 #include "../firmware/ESP32_Firmware/modem_protocol.h"
 #include "../firmware/ESP32_Firmware/health_alerts.h"
 #include "../firmware/ESP32_Firmware/ppg_preprocess.h"
+#include "../firmware/ESP32_Firmware/sos_waveform.h"
 
 float estimateLiPoPercent(float voltage);
 void testQueuedSnapshots();
 void testAtReader();
+void testMaxRecovery();
 
 void testHealthAlerts() {
   using namespace HealthAlerts;
@@ -68,6 +70,38 @@ void testPpgPreprocessing() {
   assert(alignment / PpgNet::INPUT_SAMPLES > 0.65);
 }
 
+void testSosWaveform() {
+  using namespace SosWaveform;
+  Capture capture;
+  Packet packet{};
+  for (size_t i = 0; i < SAMPLES - 1; ++i) capture.feed(80000 + 50 * i, 40 * i);
+  assert(!capture.encode(4990, "clean", packet));
+  capture.feed(86250, 5000);
+  assert(capture.encode(5018, "clean", packet));
+  assert(std::strcmp(packet.codec, "ir-delta2-v1") == 0 && packet.ageMs == 18);
+  assert(packet.length == 128 && packet.bytes[0] == 128 && packet.bytes[1] == 56 && packet.bytes[2] == 1);
+  assert(packet.bytes[3] == 100);
+  for (size_t i = 4; i < packet.length; ++i) assert(packet.bytes[i] == 0);
+  assert(capture.encode(5018, "noisy", packet));
+  assert(std::strcmp(packet.codec, "ir-delta-v1") == 0 && packet.bytes[4] == 100);
+  assert(!capture.encode(5121, "clean", packet));
+  capture.feed(81000, 5200);
+  assert(!capture.encode(5200, "clean", packet));
+  for (size_t i = 0; i < SAMPLES + 1; ++i) capture.feed(i % 2 ? 50000 : 260000, 6000 + 40 * i);
+  const uint32_t latest = 6000 + 40 * SAMPLES;
+  assert(capture.encode(latest, nullptr, packet));
+  assert(std::strcmp(packet.codec, "ir-raw-v1") == 0 && packet.length == RAW_BYTES);
+  assert(packet.bytes[0] == 80 && packet.bytes[1] == 195 && packet.bytes[2] == 0);
+  capture.reset();
+  assert(!capture.encode(latest, "clean", packet));
+
+  char id[20]{};
+  assert(IotProtocol::parseSosId("\r\nOK\r\n+HTTPREAD: DATA,10\r\nSOS-ID=42\n", id));
+  assert(std::strcmp(id, "42") == 0);
+  assert(!IotProtocol::parseSosId("SOS-ID=42", id));
+  assert(!IotProtocol::parseSosId("SOS-ID=9223372036854775808\n", id));
+}
+
 int main() {
   char url[384];
   assert(IotProtocol::joinUrl("https://example.trycloudflare.com ",
@@ -107,5 +141,7 @@ int main() {
   testAtReader();
   testPpgPreprocessing();
   testHealthAlerts();
-  std::cout << "PASS: modem protocol, event queue, battery lookup, PPG preprocessing and alert thresholds\n";
+  testSosWaveform();
+  testMaxRecovery();
+  std::cout << "PASS: modem protocol, event queue, battery, PPG, alert thresholds, SOS waveform and MAX30102 recovery\n";
 }

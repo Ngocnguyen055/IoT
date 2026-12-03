@@ -57,7 +57,12 @@ export function createAlertsView(root, {onSelect = () => {}} = {}) {
         const title = root.createElement('b');
         title.textContent = eventLabel(alert);
         const details = root.createElement('small');
-        details.textContent = formatTime(eventTime(alert)) + (coordinates(alert) ? ' · Xem vị trí trên bản đồ' : ' · Không có GPS fix');
+        details.textContent = formatTime(eventTime(alert));
+        const locationTag = root.createElement('span');
+        const hasCoordinates = coordinates(alert) !== null;
+        locationTag.className = hasCoordinates ? 'location-tag current' : 'location-tag none';
+        locationTag.textContent = hasCoordinates ? 'Có tọa độ' : 'Chưa có tọa độ';
+        details.append(locationTag);
         box.addEventListener('click', () => onSelect(alert));
         box.append(title, details);
         container.append(box);

@@ -1,9 +1,11 @@
 """Characterize the current HTTP contract using isolated SQLite databases."""
 
+from base64 import b64encode
 from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from backend.app import create_app
 
@@ -11,9 +13,11 @@ from backend.app import create_app
 ROOT = Path(__file__).resolve().parents[1]
 TEST_CONFIG = {
     "DATABASE_BACKEND": "sqlite",
+    "DEVICE_ID": "ngoc-01",
     "ADMIN_PASSWORD": "test-admin-only",
     "DEVICE_KEY": "test-device-only",
     "SESSION_SECRET": "test-session-only",
+    "LOCATION_UPLOAD_KEY": "testlocationkey",
 }
 
 
@@ -91,6 +95,96 @@ class ApiContractTests(unittest.TestCase):
             self.assertEqual(response.json[field], [])
         self.assertIsNone(response.json["latest"])
         self.assertIsNone(response.json["last_location"])
+
+    def test_location_readings_feed_track_and_freeze_device_reading_positions(self):
+        now = 1800001000
+        headers = {"X-Location-Key": TEST_CONFIG["LOCATION_UPLOAD_KEY"]}
+        point = {"device_id": "ngoc-01", "ts": now - 301, "lat": 21.1, "lon": 105.1, "gps_satellites": 16}
+        url = "/api/location"
+        with patch("backend.app.services.monitoring.time.time", return_value=now):
+            self.login()
+            self.assertEqual(self.client.post(url, json=point, headers=self.headers).status_code, 401)
+            self.assertEqual(self.client.post(url, json=point, headers=headers).status_code, 200)
+            old_headers = {"X-Phone-Location-Key": TEST_CONFIG["LOCATION_UPLOAD_KEY"]}
+            self.assertEqual(self.client.post("/api/phone/location", json={**point, "lat": 22}, headers=old_headers).status_code, 200)
+            latest_point = {**point, "ts": now - 20, "lat": 21.2, "gps_satellites": 0}
+            self.assertEqual(self.client.post(url, json=latest_point, headers=headers).status_code, 200)
+            self.assertEqual(self.client.post(url, json={**point, "ts": now - 310, "lat": 21}, headers=headers).status_code, 200)
+            dashboard = self.client.get("/api/dashboard").json
+            self.assertIsNone(dashboard["latest"])
+            self.assertEqual(dashboard["last_location"], {**latest_point, "gps_satellites": None})
+            self.assertEqual(dashboard["alerts"], [])
+            self.assertEqual(self.post_reading(event="button", event_age_s=50).status_code, 200)
+            dashboard = self.client.get("/api/dashboard").json
+            sos = dashboard["alerts"][0]
+            self.assertEqual(dashboard["last_location"]["ts"], now - 20)
+            self.assertEqual((sos["lat"], sos["lon"], sos["gps_satellites"]), (21.1, 105.1, 16))
+            self.assertEqual(sos["location_ts"], point["ts"])
+            self.assertEqual(self.client.get(f"/api/alerts/{sos['id']}").json["item"], sos)
+            self.assertEqual(self.client.get("/api/alerts").json["items"], [sos])
+            self.assertEqual(self.client.get("/api/status").json["history"], [sos])
+            points = self.client.get("/api/track?device_id=ngoc-01&hours=1").json["points"]
+            self.assertEqual([point["lat"] for point in points], [21, 21.1, 21.2])
+            self.assertTrue(all(point["event"] == "location" and point["id"] > 0 for point in points))
+            self.assertEqual(self.post_reading().status_code, 200)
+            latest = self.client.get("/api/dashboard").json["latest"]
+            self.assertEqual((latest["lat"], latest["bpm"], latest["location_ts"]), (21.2, 72, now - 20))
+            self.assertEqual(self.client.get("/api/track?device_id=ngoc-01&hours=1").json["points"], points)
+
+    def test_location_fallback_validates_points_and_preserves_device_gps_and_event_time(self):
+        now = 1800001000
+        headers = {"X-Location-Key": TEST_CONFIG["LOCATION_UPLOAD_KEY"]}
+        point = {"device_id": "ngoc-01", "ts": now - 305, "lat": 0, "lon": 0, "gps_satellites": 12}
+        url = "/api/location"
+        with patch("backend.app.services.monitoring.time.time", return_value=now):
+            for invalid in ({"device_id": "other"}, {"ts": now + 31}, {"ts": 0},
+                            {"lat": None}, {"lat": True}, {"lon": 181}, {"gps_satellites": 12.5}):
+                self.assertEqual(self.client.post(url, json={**point, **invalid}, headers=headers).status_code, 400)
+            self.assertEqual(self.client.post(url, json=point, headers=headers).status_code, 200)
+            self.assertEqual(self.post_reading(event="button").status_code, 200)
+            self.assertEqual(self.client.post(url, json={**point, "ts": now}, headers=headers).status_code, 200)
+            self.assertEqual(self.post_reading(event="button", device_id="other").status_code, 200)
+            self.assertEqual(self.post_reading(event="button", lat=21, lon=105, gps_satellites=5).status_code, 200)
+            self.assertEqual(self.post_reading(event="button", event_age_s=4).status_code, 200)
+            self.assertEqual(self.post_reading(event="button", event_age_s=5).status_code, 200)
+            self.login()
+            alerts = self.client.get("/api/alerts").json["items"]
+            self.assertEqual([(item["lat"], item["lon"]) for item in alerts],
+                             [(0, 0), (None, None), (21, 105), (None, None), (None, None)])
+            self.assertEqual(alerts[0]["location_ts"], point["ts"])
+            self.assertEqual(alerts[2]["gps_satellites"], 5)
+
+    def test_sos_waveform_round_trip_and_idempotent_upload(self):
+        sos = self.client.post("/api/device/telemetry?waveform=1", headers=self.headers,
+                               json={"event": "button", "device_id": "test-unit"})
+        self.assertEqual(sos.status_code, 200)
+        self.assertEqual(sos.get_data(as_text=True), "SOS-ID=1\n")
+        self.assertEqual(self.post_reading(event="remote").json, {"ok": True})
+
+        upload = "/api/device/sos-waveform/1"
+        detail = "/api/alerts/1/waveform"
+        initial = (80000).to_bytes(3, "little")
+        packet = {"device_id": "test-unit", "age_ms": 18, "quality": "clean", "codec": "ir-delta2-v1",
+                  "data": b64encode(initial + b"\x64" + bytes(124)).decode()}
+        self.assertEqual(self.client.get(detail).status_code, 401)
+        self.assertEqual(self.client.post(upload, json=packet).status_code, 401)
+        self.login()
+        self.assertIsNone(self.client.get(detail).json["waveform"])
+        self.assertEqual(self.client.post(upload, json={**packet, "device_id": "wrong"}, headers=self.headers).status_code, 404)
+        self.assertEqual(self.client.post("/api/device/sos-waveform/2", json=packet, headers=self.headers).status_code, 404)
+        for invalid in ({"data": "%%%="}, {"data": b64encode(initial + b"\x80" * 125).decode()}, {"age_ms": 121}):
+            self.assertEqual(self.client.post(upload, json={**packet, **invalid}, headers=self.headers).status_code, 400)
+        response = self.client.post(upload, json=packet, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        retry = self.client.post(upload, json={**packet, "age_ms": 19}, headers=self.headers)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(self.client.get(detail).json["waveform"], {
+            "age_ms": 18, "quality": "clean", "sample_rate_hz": 25,
+            "samples": [80000 + 50 * i for i in range(126)],
+        })
+        reading = self.client.get("/api/alerts/1").json["item"]
+        self.assertEqual(reading["event"], "button")
+        self.assertNotIn("waveform", reading)
 
     def test_reading_round_trip_and_server_timestamp(self):
         before = int(time.time())

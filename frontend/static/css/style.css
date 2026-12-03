@@ -118,9 +118,16 @@ button {
 }
 
 .event small {
-  display: block;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   margin-top: 4px
 }
+
+.event .location-tag { padding: 2px 7px }
+.event .location-tag.current { background: #17372f }
+.event .location-tag.none { background: #29354a }
 
 .event-button {
   display: block;
@@ -157,6 +164,10 @@ button {
 .event-location h3 { margin: 0; font-size: 16px }
 .event-location button { padding: 8px 12px }
 .event-location p { line-height: 1.5 }
+.sos-waveform { margin-top: 14px; padding-top: 12px; border-top: 1px solid #556783 }
+.sos-waveform h4,.sos-waveform p { margin: 0 }
+.sos-waveform .panel-title { margin-bottom: 8px; gap: 8px; flex-wrap: wrap }
+.sos-waveform canvas:not([hidden]) { display: block; width: 100%; max-width: 640px; height: auto; margin-top: 8px; background: #141c2d; border-radius: 8px }
 
 .login {
   display: grid;

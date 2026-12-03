@@ -39,6 +39,22 @@ inline bool containsCompleteLine(const char* response, const char* token) {
   return match && strchr(match + strlen(token), '\n');
 }
 
+inline bool parseSosId(const char* response, char (&id)[20]) {
+  const char* start = strstr(response, "SOS-ID=");
+  if (!start || (start != response && start[-1] != '\n')) return false;
+  start += 7;
+  if (*start < '1' || *start > '9') return false;
+  size_t length = 0;
+  while (start[length] >= '0' && start[length] <= '9') ++length;
+  const char* end = start + length;
+  if (*end == '\r') ++end;
+  if (*end != '\n' || length >= sizeof(id)
+      || (length == 19 && strncmp(start, "9223372036854775807", length) > 0)) return false;
+  memcpy(id, start, length);
+  id[length] = '\0';
+  return true;
+}
+
 // A UART read may stop halfway through "+HTTPACTION: 1,200,12".
 inline int parseHttpAction(const char* response, int expectedMethod) {
   if (!response) return -1;

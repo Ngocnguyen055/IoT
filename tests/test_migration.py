@@ -1,5 +1,6 @@
 """Migration contracts shared by local mocks and disposable real Atlas databases."""
 
+from base64 import b64encode
 import hashlib
 from pathlib import Path
 import sqlite3
@@ -128,6 +129,17 @@ class MigrationContractTests(unittest.TestCase):
         self.assertEqual(self.repository.dashboard_snapshot()["latest"]["signal_quality"], "clean")
         self.assertTrue(verify_read_models(self.sqlite, self.repository)["dashboard_matches"])
 
+    def test_sos_waveform_migrates_with_its_original_sos_id(self):
+        packet = {"codec": "ir-delta-v1", "quality": None, "age_ms": 20,
+                  "data": b64encode((80000).to_bytes(3, "little") + bytes(125)).decode()}
+        self.sqlite.save_sos_waveform(2, packet)
+        snapshot = read_snapshot(self.source)
+        self.assertNotEqual(snapshot.fingerprint, self.snapshot.fingerprint)
+        result = migrate_snapshot(snapshot, self.repository)
+        self.assertEqual(result["inserted_waveforms"], 1)
+        self.assertEqual(self.repository.sos_waveform(2), packet)
+        self.assertEqual(migrate_snapshot(snapshot, self.repository)["inserted_waveforms"], 0)
+
     def test_verification_detects_missing_or_modified_values(self):
         with self.assertRaises(MigrationError):
             verify_snapshot(self.snapshot, self.repository)
@@ -135,6 +147,26 @@ class MigrationContractTests(unittest.TestCase):
         self.repository.readings.update_one({"_id": 2}, {"$set": {"lat": None}})
         with self.assertRaises(MigrationConflict):
             verify_snapshot(self.snapshot, self.repository)
+
+    def test_preserves_separately_stored_samples_and_event_position_in_readings(self):
+        point = {"ts": 1002, "lat": 21.2, "lon": 105.3, "gps_satellites": 16}
+        reading = telemetry_payload({"device_id": "device-a", "event": "button"})
+        identifier = self.sqlite.save_reading(reading, 1004)
+        with self.sqlite.connect() as db:
+            db.execute("CREATE TABLE phone_locations (device_id TEXT, ts INTEGER, lat REAL, lon REAL, gps_satellites INTEGER)")
+            db.execute("CREATE TABLE phone_event_locations (reading_id INTEGER, ts INTEGER, lat REAL, lon REAL, gps_satellites INTEGER)")
+            db.execute("INSERT INTO phone_locations VALUES (?,?,?,?,?)", ("device-a", *point.values()))
+            db.execute("INSERT INTO phone_event_locations VALUES (?,?,?,?,?)", (identifier, *point.values()))
+        before = self.source.read_bytes()
+        snapshot = read_snapshot(self.source)
+        self.assertEqual(self.source.read_bytes(), before)
+        migrated = migrate_snapshot(snapshot, self.repository)
+        self.assertEqual(migrated["inserted_readings"], 5)
+        self.assertEqual(self.repository.locations_between("device-a", 0, 1004, limit=1), [{"id": identifier + 1, **point}])
+        saved = self.repository.readings.find_one({"_id": identifier})
+        self.assertEqual((saved["lat"], saved["lon"], saved["gps_satellites"], saved["location_ts"]), (21.2, 105.3, 16, 1002))
+        self.assertEqual(migrate_snapshot(snapshot, self.repository)["inserted_readings"], 0)
+        self.assertTrue(verify_read_models(self.sqlite, self.repository)["dashboard_matches"])
 
     def test_real_interrupted_transaction_rolls_back_every_collection_then_retries(self):
         if not self.real_transactions:

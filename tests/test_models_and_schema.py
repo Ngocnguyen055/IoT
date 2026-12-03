@@ -100,9 +100,11 @@ class SchemaInitializationTests(unittest.TestCase):
         initialize_database(self.repository)
         previous = self.metadata.options["readings"]["validator"]["$jsonSchema"]
         previous["properties"]["event"]["enum"].remove("low_bpm")
+        previous["properties"]["event"]["enum"].remove("location")
         del previous["properties"]["severity"]
         del previous["properties"]["occurred_at"]
         del previous["properties"]["signal_quality"]
+        del previous["properties"]["location_ts"]
         old = Reading(1, "device-a", 1000, "telemetry").to_document()
         self.repository.readings.insert_one(old)
         with self.assertRaises(ValueError):

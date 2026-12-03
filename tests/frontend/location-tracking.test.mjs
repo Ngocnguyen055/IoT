@@ -9,9 +9,10 @@ test('GPS validity, stale labels, Google Maps and coordinate copying preserve ex
   const root = documentFixture(), timers = timersFixture(), positions = [], copied = [];
   const location = createLocationView(root, {setPosition: point => positions.push(point)}, {clipboard: {writeText: async value => copied.push(value)}, timers});
   location.render(null, 1000);
+  assert.equal(root.getElementById('locationState').textContent, 'Chưa có tọa độ');
   assert.equal(root.getElementById('copyCoords').disabled, true);
   location.render({lat: 0, lon: 0, ts: 900}, 1000, 'ngoc-01');
-  assert.equal(root.getElementById('locationState').textContent, 'Đã có vị trí');
+  assert.equal(root.getElementById('locationState').textContent, 'Có tọa độ');
   assert.equal(root.getElementById('googleMaps').hidden, false);
   assert.match(root.getElementById('googleMaps').href, /0\.000000%2C%200\.000000/);
   await root.getElementById('copyCoords').emit('click');
@@ -88,5 +89,5 @@ test('history range and visibility controls refetch and preserve the 1000-point 
   assert.deepEqual(rendered, [true, false, false]);
   assert.deepEqual(ranges, [24, 24, 6]);
   await root.getElementById('followGps').emit('click');
-  assert.match(root.getElementById('trackingStatus').textContent, /Chưa có vị trí GPS/);
+  assert.match(root.getElementById('trackingStatus').textContent, /Chưa có tọa độ/);
 });

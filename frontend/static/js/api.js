@@ -27,6 +27,7 @@ export function createApi({fetchImpl = globalThis.fetch.bind(globalThis), onUnau
   return {
     status: () => request('/api/dashboard', 'Không thể đọc API'),
     alert: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}`, 'Không thể đọc sự kiện'),
+    sosWaveform: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/waveform`, 'Không thể đọc dạng sóng SOS'),
     alerts: (parameters = {}) => {
       const query = new URLSearchParams();
       for (const name of ['snapshot', 'before', 'after']) {
@@ -35,7 +36,7 @@ export function createApi({fetchImpl = globalThis.fetch.bind(globalThis), onUnau
       const suffix = query.toString();
       return request('/api/alerts' + (suffix ? '?' + suffix : ''), 'Không thể đọc lịch sử cảnh báo');
     },
-    track: (device, hours) => request(`/api/track?device_id=${encodeURIComponent(device)}&hours=${hours}`, 'Không thể đọc lịch sử GPS'),
+    track: (device, hours) => request(`/api/track?device_id=${encodeURIComponent(device)}&hours=${hours}`, 'Không thể đọc hành trình'),
     locate: device => request('/api/command', 'Không thể gửi lệnh định vị', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},

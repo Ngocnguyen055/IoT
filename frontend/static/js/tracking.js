@@ -26,7 +26,7 @@ export function createTracking(root, api, map) {
           signature = nextSignature;
           map.renderTrack(points, shown);
         }
-        element('trackingStatus').textContent = `${points.length} điểm GPS (${hours} giờ) · Điểm cuối: ${last ? formatTime(last.ts) : '—'}`
+        element('trackingStatus').textContent = `${points.length} điểm vị trí (${hours} giờ) · Điểm cuối: ${last ? formatTime(last.ts) : '—'}`
           + (points.length >= 1000 ? ' · Đã giới hạn 1000 điểm' : '');
       } catch (error) {
         if (version === requestVersion && !(error instanceof LoginRequiredError)) {
@@ -45,7 +45,7 @@ export function createTracking(root, api, map) {
   element('trackHours').addEventListener('change', () => refresh(device, true));
   element('showTrack').addEventListener('change', () => refresh(device, true));
   element('followGps').addEventListener('click', () => {
-    if (!map.follow()) element('trackingStatus').textContent = 'Chưa có vị trí GPS hợp lệ để định tâm bản đồ';
+    if (!map.follow()) element('trackingStatus').textContent = 'Chưa có tọa độ để định tâm bản đồ';
   });
   return {refresh};
 }

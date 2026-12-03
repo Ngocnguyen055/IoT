@@ -34,6 +34,18 @@ test('connection notices preserve no-data and 90-second stale thresholds', () =>
   assert.equal(root.getElementById('connection').textContent, 'Chưa có dữ liệu từ ESP32');
 });
 
+test('position satellites do not change ESP32 connectivity or stale measurements', () => {
+  const root = documentFixture(), view = createDashboardView(root);
+  const data = statusFixture({latest: null,
+    last_location: {device_id: 'ngoc-01', lat: 21, lon: 105, ts: 1000, gps_satellites: 16}});
+  view.render(data);
+  assert.equal(root.getElementById('connection').textContent, 'Chưa có dữ liệu từ ESP32');
+  assert.equal(root.getElementById('sat').textContent, '16');
+  data.now += 301;
+  view.render(data);
+  assert.equal(root.getElementById('sat').textContent, '—');
+});
+
 test('PPG quality displays fresh, stale and missing results from the current packet', () => {
   const root = documentFixture(), view = createDashboardView(root);
   const label = root.getElementById('signalQuality');
@@ -63,7 +75,7 @@ test('complete composition renders SOS and measurements even when map library is
   assert.match(root.getElementById('map').textContent, /Bản đồ chưa tải được/);
   await root.getElementById('alerts').children[0].emit('click');
   assert.equal(root.getElementById('eventLocation').hidden, false);
-  assert.match(root.getElementById('eventLocationMessage').textContent, /Không có tọa độ GPS/);
+  assert.match(root.getElementById('eventLocationMessage').textContent, /Chưa có tọa độ/);
   assert.equal(root.getElementById('bpm').textContent, '72');
   assert.equal([...timers.intervals.values()][0].milliseconds, 5000);
   controller.stop();
@@ -115,7 +127,7 @@ test('slow GPS history does not block fresh measurements or duplicate the same h
   assert.equal(historyRequests, 1);
   resolveHistory({points: []});
   await Promise.resolve();
-  assert.match(root.getElementById('trackingStatus').textContent, /0 điểm GPS/);
+  assert.match(root.getElementById('trackingStatus').textContent, /0 điểm vị trí/);
   controller.stop();
 });
 

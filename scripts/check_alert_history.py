@@ -11,7 +11,7 @@ from pymongo.errors import OperationFailure, PyMongoError
 from backend.app import create_app
 from backend.app.alerts import ALERT_EVENTS, ALERT_PAGE_SIZE, alert_filter
 from backend.app.config import build_config
-from backend.app.database import initialize_database
+from backend.app.database import APPLICATION_COLLECTIONS, initialize_database
 from backend.app.models import Reading
 from backend.app.repositories.errors import DatabaseUnavailable
 from backend.app.repositories.indexes import (
@@ -145,10 +145,10 @@ def run_checks(settings, stream, *, telemetry_count=10000):
         try:
             if owned:
                 # Exact UUID namespace is owned by this invocation. Drop only the
-                # three known collections, never the application or another DB.
+                # known application collections in this temporary database.
                 if not name.startswith("sos_hist_") or name == settings["MONGODB_DATABASE"]:
                     raise RuntimeError("Refusing to clean an unowned verification database")
-                for collection in ("readings", "commands", "counters"):
+                for collection in APPLICATION_COLLECTIONS:
                     client[name].drop_collection(collection)
                 report["temporary_database_removed"] = True
         finally:

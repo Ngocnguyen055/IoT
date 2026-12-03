@@ -7,9 +7,10 @@ import math
 
 HEALTH_EVENTS = {"low_bpm", "high_bpm", "low_spo2"}
 EVENTS = {"telemetry", "button", "remote", *HEALTH_EVENTS}
+LOCATION_EVENT = "location"
 SIGNAL_QUALITIES = ("clean", "noisy")
 ALERT_SEVERITIES = ("warning", "urgent")
-OPTIONAL_READING_FIELDS = ("signal_quality", "severity", "occurred_at")
+OPTIONAL_READING_FIELDS = ("signal_quality", "severity", "occurred_at", "location_ts")
 MEASUREMENT_RANGES = {
     "lat": (-90, 90), "lon": (-180, 180), "gps_satellites": (0, 100),
     "bpm": (0, 300), "spo2": (0, 100), "battery_pct": (0, 100),
@@ -36,6 +37,7 @@ class Reading:
     signal_quality: str | None = None
     severity: str | None = None
     occurred_at: int | None = None
+    location_ts: int | None = None
 
     def __post_init__(self):
         if not isinstance(self.id, int) or isinstance(self.id, bool) or not 1 <= self.id <= 2**63 - 1:
@@ -44,7 +46,7 @@ class Reading:
             raise ValueError("Reading device_id must have 1 to 64 characters")
         if not isinstance(self.ts, int) or isinstance(self.ts, bool) or self.ts < 0:
             raise ValueError("Reading timestamp must be Unix seconds")
-        if self.event not in EVENTS:
+        if self.event not in EVENTS and self.event != LOCATION_EVENT:
             raise ValueError("Unsupported reading event")
         for name, (lower, upper) in MEASUREMENT_RANGES.items():
             value = getattr(self, name)
@@ -53,15 +55,22 @@ class Reading:
                 raise ValueError(f"Invalid reading field: {name}")
         if (self.lat is None) != (self.lon is None):
             raise ValueError("Latitude and longitude must be present together")
+        if self.event == LOCATION_EVENT and self.lat is None:
+            raise ValueError("Location reading requires coordinates")
         if self.signal_quality is not None and self.signal_quality not in SIGNAL_QUALITIES:
             raise ValueError("Invalid signal quality")
         if self.severity is not None and (self.event not in HEALTH_EVENTS or self.severity not in ALERT_SEVERITIES):
             raise ValueError("Invalid health alert severity")
         if self.occurred_at is not None and (
             not isinstance(self.occurred_at, int) or isinstance(self.occurred_at, bool)
-            or self.event == "telemetry" or not 0 <= self.occurred_at <= self.ts
+            or self.event in {"telemetry", LOCATION_EVENT} or not 0 <= self.occurred_at <= self.ts
         ):
             raise ValueError("Invalid event timestamp")
+        if self.location_ts is not None:
+            reference = self.ts if self.occurred_at is None else self.occurred_at
+            if (self.event == LOCATION_EVENT or self.lat is None or not isinstance(self.location_ts, int)
+                    or isinstance(self.location_ts, bool) or not 0 <= self.location_ts <= reference):
+                raise ValueError("Invalid position timestamp")
 
     def to_document(self):
         document = {"_id": self.id, **{name: getattr(self, name) for name in READING_FIELDS}}
@@ -75,7 +84,8 @@ class Reading:
     def to_public(self):
         result = {name: getattr(self, name) for name in READING_FIELDS}
         result["id"] = self.id
-        result.update({field: getattr(self, field) for field in OPTIONAL_READING_FIELDS})
+        result.update({field: getattr(self, field) for field in OPTIONAL_READING_FIELDS
+                       if field != "location_ts" or self.location_ts is not None})
         for name in ("gps_satellites", "bpm", "spo2"):
             value = result[name]
             if isinstance(value, float) and value.is_integer():
@@ -96,13 +106,14 @@ class Reading:
             "_id": {"bsonType": ["int", "long"], "minimum": 1},
             "device_id": {"bsonType": "string", "minLength": 1, "maxLength": 64},
             "ts": {"bsonType": ["int", "long"], "minimum": 0},
-            "event": {"enum": sorted(EVENTS)},
+            "event": {"enum": sorted(EVENTS | {LOCATION_EVENT})},
         }
         properties.update({name: {"bsonType": [*NUMBER_TYPES, "null"], "minimum": limits[0], "maximum": limits[1]}
                            for name, limits in MEASUREMENT_RANGES.items()})
         properties["signal_quality"] = {"enum": list(SIGNAL_QUALITIES)}
         properties["severity"] = {"enum": list(ALERT_SEVERITIES)}
         properties["occurred_at"] = {"bsonType": ["int", "long"], "minimum": 0}
+        properties["location_ts"] = {"bsonType": ["int", "long"], "minimum": 0}
         return {"bsonType": "object", "required": ["_id", *READING_FIELDS], "additionalProperties": False,
                 "properties": properties,
                 "oneOf": [{"properties": {"lat": {"bsonType": "null"}, "lon": {"bsonType": "null"}}},
@@ -110,12 +121,15 @@ class Reading:
 
     @classmethod
     def previous_validators(cls):
-        """Exact validators from the two prior versions of the project."""
-        edge_ai = cls.json_schema()
+        """Exact validators used before location samples were stored as readings."""
+        previous = cls.json_schema()
+        del previous["properties"]["location_ts"]
+        previous["properties"]["event"]["enum"].remove(LOCATION_EVENT)
+        edge_ai = deepcopy(previous)
         properties = edge_ai["properties"]
         properties["event"]["enum"].remove("low_bpm")
         del properties["severity"]
         del properties["occurred_at"]
         original = deepcopy(edge_ai)
         del original["properties"]["signal_quality"]
-        return ({"$jsonSchema": edge_ai}, {"$jsonSchema": original})
+        return ({"$jsonSchema": edge_ai}, {"$jsonSchema": original}, {"$jsonSchema": previous})

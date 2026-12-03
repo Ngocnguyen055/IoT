@@ -56,8 +56,10 @@ class AtlasVerificationTests(unittest.TestCase):
         self.assertGreaterEqual(len(names), 10)  # Also exercise two-digit case numbers.
         self.assertEqual(len(set(names)), len(names))
         self.assertEqual(report["test_databases_remaining"], [])
-        self.assertEqual([call.args[0] for call in control.__getitem__.call_args_list], [name for name in names for _ in range(3)])
-        self.assertEqual(control.__getitem__.return_value.drop_collection.call_count, 3 * len(names))
+        self.assertEqual([call.args[0] for call in control.__getitem__.call_args_list],
+                         [name for name in names for _ in check_mongodb.APPLICATION_COLLECTIONS])
+        self.assertEqual([call.args[0] for call in control.__getitem__.return_value.drop_collection.call_args_list],
+                         list(check_mongodb.APPLICATION_COLLECTIONS) * len(names))
         control.close.assert_called_once()
 
 
@@ -166,6 +168,38 @@ class MongoRepositoryTests(unittest.TestCase):
         repository._initialize_storage()
         self.assertEqual(repository.counters.find_one({"_id": "readings"})["value"], 40)
 
+    def test_legacy_locations_are_copied_into_readings_and_retries_are_idempotent(self):
+        from backend.app.migrations.location_readings import LEGACY_POSITIONS, LEGACY_SAMPLES
+        from backend.app.models import Reading
+        from scripts.consolidate_locations import archive_and_remove
+
+        repository = self.repository()
+        reading = Reading(1, "ngoc-01", 1010, "button").to_document()
+        repository.readings.insert_one(reading)
+        point = {"ts": 1000, "lat": 21.1, "lon": 105.2, "gps_satellites": 8}
+        repository.database[LEGACY_SAMPLES].insert_one({"_id": "ngoc-01:1000", "device_id": "ngoc-01", **point})
+        repository.database[LEGACY_POSITIONS].insert_one({"_id": 1, **point})
+        (ROOT / ".runtime").mkdir(exist_ok=True)
+        archive_folder = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="location-archive-", dir=ROOT / ".runtime")))
+        with self.assertRaisesRegex(ValueError, "has not migrated"):
+            archive_and_remove(repository, archive_folder)
+        self.assertEqual(len(list(archive_folder.iterdir())), 0)
+        with patch.object(repository, "_with_transaction", side_effect=lambda action: action(None)):
+            repository._initialize_storage()
+            repository._initialize_storage()
+        self.assertEqual(repository.readings.count_documents({}), 2)
+        self.assertEqual(repository.locations_between("ngoc-01", 0, 1010, limit=1), [{"id": 2, **point}])
+        self.assertEqual(repository.readings.find_one({"_id": 1})["location_ts"], 1000)
+        self.assertEqual(repository.dashboard_snapshot()["latest"]["id"], 1)
+        self.assertEqual(repository.track_points("ngoc-01", 0), [])
+        self.assertEqual(repository.database[LEGACY_POSITIONS].count_documents({}), 1)
+        archive = archive_and_remove(repository, archive_folder)
+        self.assertTrue(archive.is_file())
+        self.assertNotIn(LEGACY_SAMPLES, repository.database.list_collection_names())
+        self.assertNotIn(LEGACY_POSITIONS, repository.database.list_collection_names())
+        self.assertEqual(repository.dashboard_snapshot()["latest"]["location_ts"], 1000)
+        self.assertEqual(repository.locations_between("ngoc-01", 0, 1010, limit=1), [{"id": 2, **point}])
+
     def test_internal_fields_are_not_exported_to_dashboard(self):
         repository = self.repository()
         repository.readings.insert_one({"_id": 1, "device_id": "ngoc-01", "event": "button", "ts": 1000, "internal": "not-public", "bpm": 72.0})
@@ -213,7 +247,7 @@ class MongoRepositoryTests(unittest.TestCase):
                     def persist_with_validator(data, timestamp):
                         if not data.keys() <= properties.keys():
                             raise WriteError("Document failed validation", 121)
-                        persist(data, timestamp)
+                        return persist(data, timestamp)
 
                     with (
                         patch.object(repository.readings, "options", return_value={"validator": validator}),
@@ -229,7 +263,7 @@ class MongoRepositoryTests(unittest.TestCase):
                     self.assertEqual((latest["event"], latest["bpm"], latest["spo2"]), (event, 72, 98))
                     self.assertEqual((latest["lat"], latest["lon"], latest["ts"]), (21, 105, 1000))
                     self.assertEqual(latest["signal_quality"], "clean" if "signal_quality" in properties else None)
-                    self.assertIsNone(latest["occurred_at"])
+                    self.assertEqual(latest["occurred_at"], reading.get("occurred_at") if "occurred_at" in properties else None)
 
     def test_unknown_validator_or_unrecognized_event_is_never_written_with_other_fields(self):
         from pymongo.errors import WriteError

@@ -1,5 +1,5 @@
 import {LoginRequiredError} from './api.js';
-import {DEFAULT_DEVICE, OFFLINE_AFTER_SECONDS, POLL_INTERVAL_MS} from './config.js';
+import {DEFAULT_DEVICE, LOCATION_FRESH_SECONDS, OFFLINE_AFTER_SECONDS, POLL_INTERVAL_MS} from './config.js';
 import {displayValue, formatTime} from './format.js';
 
 const signalQualityText = new Map([
@@ -22,11 +22,16 @@ export function createDashboardView(root) {
           : 'Chưa có kết quả';
       }
       if (latest) {
-        const fields = {bpm: 'bpm', spo2: 'spo2', battery: 'battery_pct', voltage: 'battery_voltage', sat: 'gps_satellites', current: 'current_ma'};
+        const fields = {bpm: 'bpm', spo2: 'spo2', battery: 'battery_pct', voltage: 'battery_voltage', current: 'current_ma'};
         for (const [id, field] of Object.entries(fields)) element(id).textContent = displayValue(latest[field]);
         element('device').textContent = latest.device_id;
         element('time').textContent = formatTime(latest.ts);
       }
+      const point = data.last_location;
+      const satellites = point && 'gps_satellites' in point
+        ? (data.now - point.ts <= LOCATION_FRESH_SECONDS ? point.gps_satellites : null)
+        : (latest?.gps_satellites || null);
+      element('sat').textContent = displayValue(satellites);
       const device = latest?.device_id || data.last_location?.device_id || DEFAULT_DEVICE;
       element('command').textContent = (data.commands.find(command => command.device_id === device) || {}).cmd || 'NONE';
       return device;

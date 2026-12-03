@@ -11,6 +11,7 @@ from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 from backend.app import create_app
+from backend.app.database import APPLICATION_COLLECTIONS
 from backend.app.mongodb_config import load_mongodb_settings
 from backend.app.repositories.errors import DatabaseUnavailable
 from backend.app.validation import telemetry_payload
@@ -32,7 +33,7 @@ def run_checks(settings, stream):
     def cleanup(name):
         if name not in owned or not re.fullmatch(re.escape(prefix) + r"[0-9]+", name):
             raise RuntimeError("Refusing to clean an unowned database")
-        for collection in ("readings", "commands", "counters"):
+        for collection in APPLICATION_COLLECTIONS:
             control[name].drop_collection(collection)
         owned.remove(name)
 

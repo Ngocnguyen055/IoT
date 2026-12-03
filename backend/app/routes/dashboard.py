@@ -42,6 +42,12 @@ def alert_detail(reading_id):
     return jsonify(item=item)
 
 
+@blueprint.get("/alerts/<reading_id>/waveform")
+@admin_auth
+def alert_waveform(reading_id):
+    return jsonify(waveform=service().sos_waveform(reading_id))
+
+
 @blueprint.post("/command")
 @admin_auth
 def issue_command():

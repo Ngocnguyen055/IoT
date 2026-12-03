@@ -25,6 +25,9 @@ def create_fixtures(source):
     queue_globals = source[source.index("const uint8_t QUEUE_MAX="):source.index("bool modemReady=")]
     queue_functions = source[source.index("bool queueEvent("):source.index("void gpsPump()")]
     at_reader = source[source.index("String readAT("):source.index("\nbool hasOK(")]
+    max_constants = source[source.index("constexpr uint8_t MAX_ADDRESS"):source.index("HardwareSerial modem")]
+    max_recovery = source[source.index("const char* maxConfigError()"):source.index("void evaluateHealthAlert(")]
+    max_collection = source[source.index("void collectMAX() {"):source.index("// Approximate resting voltage")]
     fixture = r'''
 #include <cassert>
 #include <cmath>
@@ -147,6 +150,90 @@ void testAtReader() {
   feed({{0, "+HTTPACTION: 1,200,12"}});
   response = readAT(50, "+HTTPACTION:", false);
   assert(clockMs >= 50 && IotProtocol::parseHttpAction(response.c_str(), 1) == -1);
+}
+namespace MaxFixture {
+''' + max_constants + r'''
+constexpr int MAX_SDA=23, MAX_SCL=22, I2C_SPEED_STANDARD=100000, STORAGE_SIZE=4;
+uint32_t nowMs=0, lastMaxPoll=0, lastMaxSample=0, lastMaxConfigCheck=0, nextMaxRetry=0;
+uint32_t lastRed=0, lastIR=0, redBuf[100], irBuf[100];
+int sampleCount=0, newSamples=0, resetCount=0;
+int32_t bpm=0, spo2=0;
+int8_t validBpm=0, validSpO2=0;
+bool maxOK=false, maxBusStarted=false;
+HealthAlerts::Episode lowBpmAlert, highBpmAlert, lowSpO2Alert;
+uint32_t millis() { return nowMs; }
+QueueFixture::QuietSerial Serial;
+struct FakeBus {
+  bool responds=true;
+  unsigned starts=0, stops=0, byte=0;
+  int mode=0x03;
+  bool begin(int, int, int) { ++starts; return true; }
+  void end() { ++stops; }
+  void setTimeOut(int) {}
+  void beginTransmission(int) {}
+  void write(int) {}
+  int endTransmission(bool) { return responds ? 0 : 2; }
+  size_t requestFrom(int, size_t count, bool) { byte=0; return count; }
+  int read() { return byte++ == 0 ? mode : MAX_LED_AMPLITUDE; }
+} maxBus;
+struct FakeSensor {
+  bool producing=false, buffered=false;
+  bool begin(FakeBus& bus, int, int) { return bus.responds; }
+  void setup(int, int, int, int, int, int) { maxBus.mode=0x03; }
+  void clearFIFO() {}
+  bool available() { return buffered; }
+  void nextSample() { buffered=false; }
+  uint16_t check() { buffered=producing; return buffered; }
+  uint32_t getFIFORed() { return 300; }
+  uint32_t getFIFOIR() { return 400; }
+} maxSensor;
+struct FakeWaveform { void feed(uint32_t, uint32_t) {} } waveformCapture;
+struct FakeEdge {
+  void feed(uint32_t, uint32_t) {}
+  const char* label(uint32_t) { return nullptr; }
+} ppgEdge;
+void resetMaxWindow() { ++resetCount; sampleCount=newSamples=validBpm=validSpO2=0; }
+void evaluateHealthAlert(HealthAlerts::Episode&, HealthAlerts::Level, const char*, uint32_t, bool) {}
+void maxim_heart_rate_and_oxygen_saturation(uint32_t*, int, uint32_t*, int32_t*, int8_t*, int32_t*, int8_t*) {}
+''' + max_recovery + max_collection + r'''
+}
+
+void testMaxRecovery() {
+  using namespace MaxFixture;
+  serviceMaxRecovery();
+  assert(maxOK && maxBus.starts == 1);
+  maxSensor.producing=true;
+  for (nowMs=40; nowMs<=2000; nowMs+=40) collectMAX();
+  assert(maxOK && lastMaxSample == 2000 && lastIR == 400 && sampleCount == 0);
+
+  maxSensor.producing=false;
+  for (; nowMs<3500; nowMs+=10) collectMAX();
+  assert(maxOK);
+  validBpm=validSpO2=1;
+  collectMAX();
+  assert(!maxOK && lastIR == 0 && !validBpm && !validSpO2);
+  serviceMaxRecovery();
+  assert(maxOK && maxBus.stops == 1 && lastMaxSample == nowMs);
+
+  maxBus.mode=0x83;
+  nowMs+=MAX_CONFIG_CHECK_MS;
+  collectMAX();
+  assert(!maxOK);
+  serviceMaxRecovery();
+  assert(maxOK && maxBus.mode == 0x03 && maxBus.stops == 2);
+
+  maxBus.responds=false;
+  nowMs+=MAX_CONFIG_CHECK_MS;
+  collectMAX();
+  serviceMaxRecovery();
+  assert(!maxOK && maxBus.starts == 4);
+  maxBus.responds=true;
+  nowMs+=MAX_RETRY_MS-1;
+  serviceMaxRecovery();
+  assert(!maxOK && maxBus.starts == 4);
+  ++nowMs;
+  serviceMaxRecovery();
+  assert(maxOK && maxBus.starts == 5);
 }
 '''
     path = OUT / "fixtures.cpp"

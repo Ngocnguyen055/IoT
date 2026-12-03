@@ -22,6 +22,6 @@ def create_app(config=None, *, repository=None):
         repository = build_repository(app.config)
     repository.initialize()
     app.extensions["sos_repository"] = repository
-    app.extensions["sos_service"] = MonitoringService(repository)
+    app.extensions["sos_service"] = MonitoringService(repository, location_device=app.config["DEVICE_ID"])
     register_routes(app)
     return app

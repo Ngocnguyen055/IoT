@@ -1,13 +1,24 @@
 """SQLite persistence preserving the existing schema and transaction boundaries."""
 
 from contextlib import contextmanager
+import json
 import sqlite3
 
 from ..alerts import ALERT_EVENTS, ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, alert_page_result
+from ..migrations.location_readings import legacy_sqlite_locations, location_fields, position_update
+from ..models.reading import LOCATION_EVENT
 
 
 EVENT_SQL = "event IN (" + ",".join("'" + event + "'" for event in ALERT_EVENTS) + ")"
-READING_METADATA_COLUMNS = {"signal_quality": "TEXT", "severity": "TEXT", "occurred_at": "INTEGER"}
+READING_METADATA_COLUMNS = {"signal_quality": "TEXT", "severity": "TEXT", "occurred_at": "INTEGER", "location_ts": "INTEGER"}
+DEVICE_POSITION_SQL = f"lat IS NOT NULL AND lon IS NOT NULL AND event != '{LOCATION_EVENT}' AND location_ts IS NULL"
+
+
+def public_reading(row):
+    result = dict(row)
+    if result.get("location_ts") is None:
+        result.pop("location_ts", None)
+    return result
 
 
 class SQLiteRepository:
@@ -31,11 +42,14 @@ class SQLiteRepository:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, ts INTEGER NOT NULL,
                     event TEXT NOT NULL, lat REAL, lon REAL, gps_satellites INTEGER,
                     bpm INTEGER, spo2 INTEGER, battery_pct REAL, battery_voltage REAL, current_ma REAL,
-                    signal_quality TEXT, severity TEXT, occurred_at INTEGER
+                    signal_quality TEXT, severity TEXT, occurred_at INTEGER, location_ts INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS idx_readings_device_ts ON readings(device_id, ts);
                 CREATE TABLE IF NOT EXISTS commands (
                     device_id TEXT PRIMARY KEY, cmd TEXT NOT NULL DEFAULT 'NONE'
+                );
+                CREATE TABLE IF NOT EXISTS sos_waveforms (
+                    reading_id INTEGER PRIMARY KEY REFERENCES readings(id), packet TEXT NOT NULL
                 );
             """)
             # Serialize the schema check with the ALTER for older SQLite files.
@@ -47,19 +61,68 @@ class SQLiteRepository:
             db.execute(f"CREATE INDEX IF NOT EXISTS idx_readings_alerts_id_v2 ON readings(id DESC) WHERE {EVENT_SQL}")
             db.execute("CREATE INDEX IF NOT EXISTS idx_readings_location_id ON readings(id DESC) WHERE lat IS NOT NULL AND lon IS NOT NULL")
             db.execute("CREATE INDEX IF NOT EXISTS idx_readings_device_location_id ON readings(device_id,id DESC) WHERE lat IS NOT NULL AND lon IS NOT NULL")
+            db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS idx_readings_location_sample ON readings(device_id,ts) WHERE event='{LOCATION_EVENT}'")
+            self._migrate_positions(db)
 
     def save_reading(self, reading, timestamp):
         with self.connect() as db:
-            db.execute("""
+            cursor = db.execute("""
                 INSERT INTO readings(device_id,ts,event,lat,lon,gps_satellites,bpm,spo2,battery_pct,battery_voltage,
-                                     current_ma,signal_quality,severity,occurred_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                     current_ma,signal_quality,severity,occurred_at,location_ts)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (reading["device_id"], timestamp, reading["event"], reading["lat"], reading["lon"],
                   reading["gps_satellites"], reading["bpm"], reading["spo2"], reading["battery_pct"],
                   reading["battery_voltage"], reading["current_ma"], reading.get("signal_quality"),
-                  reading.get("severity"), reading.get("occurred_at")))
+                  reading.get("severity"), reading.get("occurred_at"), reading.get("location_ts")))
             if reading["event"] == "remote":
                 db.execute("UPDATE commands SET cmd='NONE' WHERE device_id=?", (reading["device_id"],))
+            return cursor.lastrowid
+
+    def save_location(self, location):
+        with self.connect() as db:
+            self._insert_location(db, location)
+
+    @staticmethod
+    def _insert_location(db, location):
+        db.execute(f"""
+            INSERT INTO readings(device_id,ts,event,lat,lon,gps_satellites) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(device_id,ts) WHERE event='{LOCATION_EVENT}' DO NOTHING
+        """, (location["device_id"], location["ts"], LOCATION_EVENT,
+              location["lat"], location["lon"], location["gps_satellites"]))
+
+    def _migrate_positions(self, db):
+        samples, positions = legacy_sqlite_locations(db)
+        for point in samples:
+            stored = db.execute("SELECT lat,lon,gps_satellites FROM readings WHERE event=? AND device_id=? AND ts=?",
+                                (LOCATION_EVENT, point["device_id"], point["ts"])).fetchone()
+            if stored is None:
+                self._insert_location(db, point)
+            elif location_fields(stored) != location_fields(point):
+                raise ValueError("Saved track point conflicts with a location reading")
+        for point in positions:
+            row = db.execute("SELECT id AS _id,* FROM readings WHERE id=?", (point["_id"],)).fetchone()
+            update = position_update(dict(row) if row else None, point)
+            if update:
+                db.execute("UPDATE readings SET lat=:lat,lon=:lon,gps_satellites=:gps_satellites,location_ts=:location_ts WHERE id=:id",
+                           {**update, "id": point["_id"]})
+
+    def locations_between(self, device_id, since, until, *, limit):
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT id,ts,lat,lon,gps_satellites FROM readings
+                WHERE event=? AND device_id=? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT ?
+            """, (LOCATION_EVENT, device_id, since, until, limit)).fetchall()
+        return [dict(row) for row in rows]
+
+    def save_sos_waveform(self, identifier, packet):
+        with self.connect() as db:
+            db.execute("INSERT OR IGNORE INTO sos_waveforms(reading_id,packet) VALUES(?,?)",
+                       (identifier, json.dumps(packet, separators=(",", ":"))))
+
+    def sos_waveform(self, identifier):
+        with self.connect() as db:
+            row = db.execute("SELECT packet FROM sos_waveforms WHERE reading_id=?", (identifier,)).fetchone()
+        return json.loads(row["packet"]) if row else None
 
     def pending_command(self, device_id):
         with self.connect() as db:
@@ -75,12 +138,13 @@ class SQLiteRepository:
 
     def dashboard_snapshot(self, *, compact=False):
         with self.connect() as db:
-            history = [dict(row) for row in db.execute("SELECT * FROM readings ORDER BY id DESC LIMIT ?", (1 if compact else 150,))]
-            location = db.execute("""
+            history = [public_reading(row) for row in db.execute(
+                "SELECT * FROM readings WHERE event != ? ORDER BY id DESC LIMIT ?", (LOCATION_EVENT, 1 if compact else 150))]
+            location = db.execute(f"""
                 SELECT device_id,lat,lon,ts FROM readings
-                WHERE lat IS NOT NULL AND lon IS NOT NULL ORDER BY id DESC LIMIT 1
+                WHERE {DEVICE_POSITION_SQL} ORDER BY id DESC LIMIT 1
             """).fetchone()
-            alerts = [dict(row) for row in db.execute(
+            alerts = [public_reading(row) for row in db.execute(
                 f"SELECT * FROM readings WHERE {EVENT_SQL} ORDER BY id DESC LIMIT ?", (HOME_ALERT_LIMIT if compact else 20,)
             )]
             commands = [dict(row) for row in db.execute("SELECT device_id,cmd FROM commands")]
@@ -98,7 +162,7 @@ class SQLiteRepository:
     def alert_by_id(self, identifier):
         with self.connect() as db:
             row = db.execute(f"SELECT * FROM readings WHERE id=? AND {EVENT_SQL}", (identifier,)).fetchone()
-        return dict(row) if row else None
+        return public_reading(row) if row else None
 
     def alert_page(self, snapshot=None, before=None, after=None):
         clauses, parameters = [EVENT_SQL], []
@@ -108,7 +172,7 @@ class SQLiteRepository:
                 parameters.append(value)
         direction = "ASC" if after is not None else "DESC"
         with self.connect() as db:
-            rows = [dict(row) for row in db.execute(f"SELECT * FROM readings WHERE {' AND '.join(clauses)} ORDER BY id {direction} LIMIT ?", (*parameters, ALERT_PAGE_SIZE + 1))]
+            rows = [public_reading(row) for row in db.execute(f"SELECT * FROM readings WHERE {' AND '.join(clauses)} ORDER BY id {direction} LIMIT ?", (*parameters, ALERT_PAGE_SIZE + 1))]
             extra = len(rows) > ALERT_PAGE_SIZE
             rows = rows[:ALERT_PAGE_SIZE]
             if after is not None:
@@ -125,9 +189,9 @@ class SQLiteRepository:
 
     def track_points(self, device_id, since):
         with self.connect() as db:
-            rows = db.execute("""
+            rows = db.execute(f"""
                 SELECT id,ts,lat,lon,gps_satellites,event FROM readings
-                WHERE device_id=? AND ts>=? AND lat IS NOT NULL AND lon IS NOT NULL
+                WHERE device_id=? AND ts>=? AND {DEVICE_POSITION_SQL}
                 ORDER BY id DESC LIMIT 1000
             """, (device_id, since)).fetchall()
         return [dict(row) for row in reversed(rows)]

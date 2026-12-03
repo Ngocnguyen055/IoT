@@ -21,9 +21,10 @@ def database_error(error):
 def register_routes(app):
     from .dashboard import blueprint as dashboard
     from .device import blueprint as device
+    from .location import blueprint as location
     from .web import blueprint as web
 
-    for blueprint in (web, device, dashboard):
+    for blueprint in (web, device, dashboard, location):
         app.register_blueprint(blueprint)
     app.register_error_handler(ValidationError, validation_error)
     app.register_error_handler(DatabaseUnavailable, database_error)

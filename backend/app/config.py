@@ -26,6 +26,14 @@ def build_config(overrides=None):
     if not isinstance(backend, str) or backend not in {"sqlite", "mongodb"}:
         raise ValueError("DATABASE_BACKEND must be sqlite or mongodb")
     settings["DATABASE_BACKEND"] = backend
+    location_key = setting("LOCATION_UPLOAD_KEY", setting("PHONE_LOCATION_KEY", ""))
+    if not isinstance(location_key, str) or (location_key and (not location_key.isascii() or not location_key.isalnum())):
+        raise ValueError("LOCATION_UPLOAD_KEY must use ASCII letters and digits")
+    settings["LOCATION_UPLOAD_KEY"] = location_key
+    settings["DEVICE_ID"] = setting("DEVICE_ID", "ngoc-01")
+    location_device = settings["DEVICE_ID"]
+    if location_key and (not isinstance(location_device, str) or not 1 <= len(location_device) <= 64):
+        raise ValueError("DEVICE_ID must be a string of 1 to 64 characters")
     if backend == "mongodb":
         keys = ("MONGODB_URI", "MONGODB_DATABASE", "MONGODB_TIMEOUT_MS")
         mongo = {name: setting(name) for name in keys}

@@ -8,7 +8,7 @@ test('dashboard alert labels use each saved event measurement instead of the cur
   const root = documentFixture();
   const data = statusFixture();
   data.alerts = [
-    {id: 1, ts: 900, event: 'high_bpm', bpm: 138, spo2: 97, lat: null, lon: null},
+    {id: 1, ts: 900, event: 'high_bpm', bpm: 138, spo2: 97, lat: 0, lon: 0},
     {id: 2, ts: 800, event: 'low_spo2', bpm: 83, spo2: 86.5, lat: null, lon: null},
   ];
   const selected = [];
@@ -25,6 +25,12 @@ test('dashboard alert labels use each saved event measurement instead of the cur
   let buttons = root.getElementById('alerts').children;
   assert.equal(buttons[0].children[0].textContent, 'Khẩn cấp · Nhịp tim cao · 138 BPM');
   assert.equal(buttons[1].children[0].textContent, 'Khẩn cấp · SpO₂ thấp · 86.5%');
+  const located = buttons[0].children[1].children[0];
+  const unlocated = buttons[1].children[1].children[0];
+  assert.equal(located.textContent, 'Có tọa độ');
+  assert.equal(located.className, 'location-tag current');
+  assert.equal(unlocated.textContent, 'Chưa có tọa độ');
+  assert.equal(unlocated.className, 'location-tag none');
   await buttons[0].emit('click');
   assert.equal(selected[0], data.alerts[0]);
   data.latest.bpm = 75;

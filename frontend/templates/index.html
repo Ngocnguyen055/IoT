@@ -34,7 +34,7 @@
     <section class="main-grid">
       <article class="panel">
         <div class="panel-title">
-          <h2>Vị trí GPS</h2>
+          <h2>Vị trí</h2>
           <button id="locate">Yêu cầu định vị</button>
         </div>
         <div class="tracking-toolbar">
@@ -57,6 +57,15 @@
           <p id="eventLocationTime" class="muted"></p>
           <p id="eventLocationMessage" role="status" aria-live="polite"></p>
           <a id="eventGoogleMaps" class="text-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Mở vị trí sự kiện trên Google Maps ↗</a>
+          <section id="sosWaveform" class="sos-waveform" aria-labelledby="sosWaveformTitle" hidden>
+            <div class="panel-title">
+              <h4 id="sosWaveformTitle">Dạng sóng PPG trước khi nhấn SOS</h4>
+              <button id="reloadSosWaveform" class="outline" type="button">Tải lại dạng sóng</button>
+            </div>
+            <p id="sosWaveformStatus" class="muted" role="status"></p>
+            <canvas id="sosWaveformChart" width="640" height="220" role="img"
+                    aria-label="Dạng sóng hồng ngoại MAX30102 trong khoảng 5 giây trước khi nhấn SOS" hidden></canvas>
+          </section>
         </section>
         <div class="tracking-toolbar basemap-toolbar">
           <label for="basemapSource">Nền bản đồ:</label>
@@ -66,21 +75,20 @@
           </select>
           <button id="reloadMap" type="button" class="outline">Tải lại bản đồ</button>
         </div>
-        <div id="map" aria-label="Bản đồ vị trí và hành trình GPS"></div>
+        <div id="map" aria-label="Bản đồ vị trí và hành trình"></div>
         <p id="mapStatus" class="map-status muted" role="status" aria-live="polite">Đang tải nền bản đồ…</p>
         <p class="muted note">Website kiểm tra dữ liệu mới nhất mỗi 5 giây. ESP32 gửi dữ liệu định kỳ khoảng mỗi 15 giây; tốc độ thực tế phụ thuộc kết nối 4G.</p>
         <div class="location-box">
           <div class="location-header">
-            <b>Vị trí GPS cuối cùng đã ghi nhận</b>
+            <b>Vị trí gần nhất</b>
             <span id="locationState" class="location-tag">Đang kiểm tra</span>
           </div>
-          <p id="position">Chưa có vị trí GPS hợp lệ.</p>
+          <p id="position">Chưa ghi nhận được tọa độ hợp lệ.</p>
           <p id="locationTime" class="muted">Thời gian cập nhật: —</p>
           <div class="location-actions">
             <a id="googleMaps" href="#" target="_blank" rel="noopener noreferrer" class="map-link" hidden>Mở Google Maps ↗</a>
             <button id="copyCoords" type="button" class="outline" disabled>Sao chép tọa độ</button>
           </div>
-          <p class="muted note">Vị trí được lấy từ bản tin có GPS Fix gần nhất; bản tin mới không có tọa độ sẽ không xóa vị trí này.</p>
         </div>
       </article>
 
@@ -90,7 +98,7 @@
         <p><b>Chất lượng tín hiệu PPG (Edge AI):</b>
           <span id="signalQuality" role="status">Chưa có kết quả</span>
         </p>
-        <p><b>Vệ tinh:</b> <span id="sat">—</span></p>
+        <p><b>Vệ tinh dùng để định vị:</b> <span id="sat">—</span></p>
         <p><b>Dòng điện:</b> <span id="current">—</span> mA</p>
         <p><b>Gói dữ liệu cuối:</b> <span id="time">—</span></p>
         <p><b>Lệnh chờ:</b> <span id="command">—</span></p>

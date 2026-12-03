@@ -4,17 +4,19 @@ from functools import wraps
 import logging
 
 from pymongo import ASCENDING, DESCENDING, ReadPreference, ReturnDocument, timeout
-from pymongo.errors import OperationFailure, PyMongoError
+from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from .errors import DatabaseUnavailable
+from ..migrations.location_readings import LEGACY_POSITIONS, LEGACY_SAMPLES, location_fields, position_update
 from ..models import DeviceCommand, Reading, ReadingCounter
-from ..models.reading import OPTIONAL_READING_FIELDS
+from ..models.reading import LOCATION_EVENT, OPTIONAL_READING_FIELDS
 from ..alerts import ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, alert_filter, alert_page_result
 from .indexes import ALERT_INDEX, DEVICE_LOCATION_INDEX, GPS_FILTER, LOCATION_INDEX, ensure_reading_indexes
 
 logger = logging.getLogger(__name__)
+DEVICE_POSITION_FILTER = {**GPS_FILTER, "event": {"$ne": LOCATION_EVENT}, "location_ts": None}
 
 
 def storage_errors(function):
@@ -44,6 +46,7 @@ class MongoDBRepository:
         self.readings = self.database["readings"]
         self.commands = self.database["commands"]
         self.counters = self.database["counters"]
+        self.waveforms = self.database["sos_waveforms"]
 
     @storage_errors
     def initialize(self):
@@ -52,6 +55,10 @@ class MongoDBRepository:
             hello = self.client.admin.command("hello")
             if not hello.get("setName") and hello.get("msg") != "isdbgrid":
                 raise DatabaseUnavailable("transactions_require_replica_set")
+            validator = self.readings.options().get("validator")
+            if validator in Reading.previous_validators():
+                self.database.command({"collMod": "readings", "validator": {"$jsonSchema": Reading.json_schema()},
+                                       "validationLevel": "strict", "validationAction": "error"})
             self._initialize_storage()
         except Exception:
             self.close()
@@ -66,6 +73,7 @@ class MongoDBRepository:
         self.counters.update_one({"_id": "readings"}, {"$max": {"value": maximum}}, upsert=True)
         counter = self.counters.find_one({"_id": "readings"})
         ReadingCounter.from_document(counter)
+        self._migrate_positions()
 
     def close(self):
         self.client.close()
@@ -82,7 +90,7 @@ class MongoDBRepository:
     @storage_errors
     def save_reading(self, reading, timestamp):
         try:
-            self._persist_reading(reading, timestamp)
+            return self._persist_reading(reading, timestamp)
         except OperationFailure as error:
             if error.code != 121 or not any(field in reading for field in OPTIONAL_READING_FIELDS):
                 raise
@@ -95,10 +103,13 @@ class MongoDBRepository:
             compatible = {key: value for key, value in reading.items() if key in properties}
             if compatible == reading:
                 raise
+            if "location_ts" in reading and "location_ts" not in compatible:
+                compatible.update(lat=None, lon=None, gps_satellites=None)
             # The first transaction was rejected. Preserve the original reading
             # in a fresh transaction until Atlas accepts the optional fields.
-            self._persist_reading(compatible, timestamp)
+            identifier = self._persist_reading(compatible, timestamp)
             logger.warning("Saved reading with a legacy Atlas validator; optional metadata was omitted")
+            return identifier
 
     def _persist_reading(self, reading, timestamp):
         def persist(session):
@@ -110,7 +121,52 @@ class MongoDBRepository:
             self.readings.insert_one(document, session=session)
             if reading["event"] == "remote":
                 self.commands.update_one({"_id": reading["device_id"]}, {"$set": {"cmd": "NONE"}}, session=session)
-        self._with_transaction(persist)
+            return document["_id"]
+        return self._with_transaction(persist)
+
+    @storage_errors
+    def save_location(self, location):
+        identity = {"event": LOCATION_EVENT, "device_id": location["device_id"], "ts": location["ts"]}
+        if self.readings.find_one(identity, {"_id": 1}) is not None:
+            return
+        reading = {"event": LOCATION_EVENT, "device_id": location["device_id"], **location_fields(location)}
+        try:
+            self._persist_reading(reading, location["ts"])
+        except DuplicateKeyError:
+            if self.readings.find_one(identity, {"_id": 1}) is None:
+                raise
+
+    def _migrate_positions(self):
+        # The old collections stay available until the new documents have been checked.
+        for point in self.database[LEGACY_SAMPLES].find({}, {"_id": 0}).sort([("device_id", ASCENDING), ("ts", ASCENDING)]):
+            self.save_location(point)
+            stored = self.readings.find_one({"event": LOCATION_EVENT, "device_id": point["device_id"], "ts": point["ts"]})
+            if location_fields(stored) != location_fields(point):
+                raise ValueError("Saved track point conflicts with a location reading")
+        for point in self.database[LEGACY_POSITIONS].find().sort("_id", ASCENDING):
+            identity = {"_id": point["_id"]}
+            reading = self.readings.find_one(identity)
+            update = position_update(reading, point)
+            if update:
+                result = self.readings.update_one({**identity, "lat": None, "lon": None}, {"$set": update})
+                if not result.matched_count:
+                    position_update(self.readings.find_one(identity), point)
+
+    @storage_errors
+    def locations_between(self, device_id, since, until, *, limit):
+        query = {"event": LOCATION_EVENT, "device_id": device_id, "ts": {"$gte": since, "$lte": until}}
+        fields = ("ts", "lat", "lon", "gps_satellites")
+        rows = self.readings.find(query, {field: 1 for field in fields}).sort("ts", DESCENDING).limit(limit)
+        return [{"id": int(row["_id"]), **{field: row[field] for field in fields}} for row in rows]
+
+    @storage_errors
+    def save_sos_waveform(self, identifier, packet):
+        self.waveforms.update_one({"_id": identifier}, {"$setOnInsert": {"packet": packet}}, upsert=True)
+
+    @storage_errors
+    def sos_waveform(self, identifier):
+        document = self.waveforms.find_one({"_id": identifier})
+        return document["packet"] if document else None
 
     @storage_errors
     def pending_command(self, device_id):
@@ -124,8 +180,9 @@ class MongoDBRepository:
 
     @storage_errors
     def dashboard_snapshot(self, *, compact=False):
-        history = [public_reading(row) for row in self.readings.find().sort("_id", DESCENDING).limit(1 if compact else 150)]
-        location = next(self.readings.find(GPS_FILTER).hint(LOCATION_INDEX).sort("_id", DESCENDING).limit(1), None)
+        readings = self.readings.find({"event": {"$ne": LOCATION_EVENT}}).sort("_id", DESCENDING).limit(1 if compact else 150)
+        history = [public_reading(row) for row in readings]
+        location = next(self.readings.find(DEVICE_POSITION_FILTER).hint(LOCATION_INDEX).sort("_id", DESCENDING).limit(1), None)
         alerts = [public_reading(row) for row in self.readings.find(alert_filter()).hint(ALERT_INDEX).sort("_id", DESCENDING).limit(HOME_ALERT_LIMIT if compact else 20)]
         commands = [{"device_id": row["_id"], "cmd": row.get("cmd", "NONE")} for row in self.commands.find()]
         result = {
@@ -164,7 +221,7 @@ class MongoDBRepository:
 
     @storage_errors
     def track_points(self, device_id, since):
-        query = {**GPS_FILTER, "device_id": device_id, "ts": {"$gte": since}}
+        query = {**DEVICE_POSITION_FILTER, "device_id": device_id, "ts": {"$gte": since}}
         rows = list(self.readings.find(query).hint(DEVICE_LOCATION_INDEX).sort("_id", DESCENDING).limit(1000))
         return [{"id": int(row["_id"]), **{key: row.get(key) for key in ("ts", "lat", "lon", "gps_satellites", "event")}}
                 for row in reversed(rows)]
