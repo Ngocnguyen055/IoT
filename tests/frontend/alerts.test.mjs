@@ -22,7 +22,7 @@ test('dashboard alert labels use each saved event measurement instead of the cur
   await controller.refresh();
   assert.equal(root.getElementById('bpm').textContent, '72');
   assert.equal(root.getElementById('spo2').textContent, '98');
-  let buttons = root.getElementById('alerts').children;
+  let buttons = root.getElementById('alerts').children.map(row => row.children[0]);
   assert.equal(buttons[0].children[0].textContent, 'Khẩn cấp · Nhịp tim cao · 138 BPM');
   assert.equal(buttons[1].children[0].textContent, 'Khẩn cấp · SpO₂ thấp · 86.5%');
   const located = buttons[0].children[1].children[0];
@@ -36,9 +36,37 @@ test('dashboard alert labels use each saved event measurement instead of the cur
   data.latest.bpm = 75;
   data.latest.spo2 = 99;
   await controller.refresh();
-  buttons = root.getElementById('alerts').children;
+  buttons = root.getElementById('alerts').children.map(row => row.children[0]);
   assert.equal(buttons[0].children[0].textContent, 'Khẩn cấp · Nhịp tim cao · 138 BPM');
   assert.equal(buttons[1].children[0].textContent, 'Khẩn cấp · SpO₂ thấp · 86.5%');
+});
+
+test('quick resolution applies to the clicked alert and survives a dashboard refresh', async () => {
+  const root = documentFixture();
+  const selected = [], requests = [];
+  let finish;
+  const alert = {id: 1, ts: 900, event: 'high_bpm', bpm: 138};
+  const view = createAlertsView(root, {onSelect: item => selected.push(item), resolveAlert: id => {
+    requests.push(id);
+    return new Promise(resolve => { finish = resolve; });
+  }});
+  const rows = root.getElementById('alerts');
+  view.render([alert]);
+  const button = rows.children[0].children[1].children[1];
+  const saving = button.emit('click');
+  assert.equal(button.disabled, true);
+  await button.emit('click');
+  view.render([{id: 2, event: 'button', ts: 910}, alert]);
+  const [badge, replacementButton] = rows.children[1].children[1].children;
+  assert.equal(replacementButton.disabled, true);
+  assert.deepEqual(requests, [1]);
+  assert.deepEqual(selected, []);
+  finish({...alert, resolved_at: 930});
+  await saving;
+  assert.equal(badge.textContent, 'Đã xử lý');
+  assert.equal(badge.hidden, false);
+  assert.equal(replacementButton.hidden, true);
+  assert.equal(rows.children[0].children[1].children[1].hidden, false);
 });
 
 test('legacy alerts use their own saved measurement and a saved severity takes priority', () => {

@@ -10,7 +10,7 @@ EVENTS = {"telemetry", "button", "remote", *HEALTH_EVENTS}
 LOCATION_EVENT = "location"
 SIGNAL_QUALITIES = ("clean", "noisy")
 ALERT_SEVERITIES = ("warning", "urgent")
-OPTIONAL_READING_FIELDS = ("signal_quality", "severity", "occurred_at", "location_ts")
+OPTIONAL_READING_FIELDS = ("signal_quality", "severity", "occurred_at", "location_ts", "resolved_at")
 MEASUREMENT_RANGES = {
     "lat": (-90, 90), "lon": (-180, 180), "gps_satellites": (0, 100),
     "bpm": (0, 300), "spo2": (0, 100), "battery_pct": (0, 100),
@@ -38,6 +38,7 @@ class Reading:
     severity: str | None = None
     occurred_at: int | None = None
     location_ts: int | None = None
+    resolved_at: int | None = None
 
     def __post_init__(self):
         if not isinstance(self.id, int) or isinstance(self.id, bool) or not 1 <= self.id <= 2**63 - 1:
@@ -71,6 +72,12 @@ class Reading:
             if (self.event == LOCATION_EVENT or self.lat is None or not isinstance(self.location_ts, int)
                     or isinstance(self.location_ts, bool) or not 0 <= self.location_ts <= reference):
                 raise ValueError("Invalid position timestamp")
+        if self.resolved_at is not None and (
+            self.event in {"telemetry", LOCATION_EVENT} or not isinstance(self.resolved_at, int)
+            or isinstance(self.resolved_at, bool)
+            or not self.ts <= self.resolved_at <= 2**63 - 1
+        ):
+            raise ValueError("Invalid event resolution timestamp")
 
     def to_document(self):
         document = {"_id": self.id, **{name: getattr(self, name) for name in READING_FIELDS}}
@@ -85,7 +92,7 @@ class Reading:
         result = {name: getattr(self, name) for name in READING_FIELDS}
         result["id"] = self.id
         result.update({field: getattr(self, field) for field in OPTIONAL_READING_FIELDS
-                       if field != "location_ts" or self.location_ts is not None})
+                       if field not in ("location_ts", "resolved_at") or getattr(self, field) is not None})
         for name in ("gps_satellites", "bpm", "spo2"):
             value = result[name]
             if isinstance(value, float) and value.is_integer():
@@ -114,6 +121,7 @@ class Reading:
         properties["severity"] = {"enum": list(ALERT_SEVERITIES)}
         properties["occurred_at"] = {"bsonType": ["int", "long"], "minimum": 0}
         properties["location_ts"] = {"bsonType": ["int", "long"], "minimum": 0}
+        properties["resolved_at"] = {"bsonType": ["int", "long"], "minimum": 0}
         return {"bsonType": "object", "required": ["_id", *READING_FIELDS], "additionalProperties": False,
                 "properties": properties,
                 "oneOf": [{"properties": {"lat": {"bsonType": "null"}, "lon": {"bsonType": "null"}}},
@@ -121,8 +129,10 @@ class Reading:
 
     @classmethod
     def previous_validators(cls):
-        """Exact validators used before location samples were stored as readings."""
-        previous = cls.json_schema()
+        """Exact validators used by earlier firmware and application versions."""
+        before_resolution = cls.json_schema()
+        del before_resolution["properties"]["resolved_at"]
+        previous = deepcopy(before_resolution)
         del previous["properties"]["location_ts"]
         previous["properties"]["event"]["enum"].remove(LOCATION_EVENT)
         edge_ai = deepcopy(previous)
@@ -132,4 +142,4 @@ class Reading:
         del properties["occurred_at"]
         original = deepcopy(edge_ai)
         del original["properties"]["signal_quality"]
-        return ({"$jsonSchema": edge_ai}, {"$jsonSchema": original}, {"$jsonSchema": previous})
+        return tuple({"$jsonSchema": schema} for schema in (edge_ai, original, previous, before_resolution))

@@ -13,7 +13,10 @@
       </div>
       <button id="historyRefresh" class="outline" type="button">Về mới nhất</button>
     </div>
-    {% include "alert_legend.html" %}
+    <div class="history-legend-row">
+      {% include "alert_legend.html" %}
+      <button id="historyResolveAll" class="outline" type="button" aria-haspopup="dialog" disabled>Xử lý tất cả</button>
+    </div>
     <div id="historyNotice" class="notice" role="status" aria-live="polite">Đang tải lịch sử…</div>
     <div id="historyTable" class="history-table-wrap" tabindex="0" aria-label="Bảng lịch sử cảnh báo">
       <table class="history-table">
@@ -27,9 +30,10 @@
             <th scope="col">SpO₂</th>
             <th scope="col">Pin</th>
             <th scope="col">Vị trí GPS</th>
+            <th scope="col">Trạng thái</th>
           </tr>
         </thead>
-        <tbody id="historyRows"><tr><td colspan="7" class="history-empty">Đang tải…</td></tr></tbody>
+        <tbody id="historyRows"><tr><td colspan="8" class="history-empty">Đang tải…</td></tr></tbody>
       </table>
     </div>
     <div class="history-pagination" aria-label="Phân trang lịch sử">
@@ -40,6 +44,15 @@
       </div>
     </div>
   </section>
+  <dialog id="historyResolveDialog" class="history-confirm" aria-labelledby="historyResolveTitle"
+          aria-describedby="historyResolveDescription">
+    <h2 id="historyResolveTitle">Xử lý tất cả sự kiện?</h2>
+    <p id="historyResolveDescription">Tất cả sự kiện chưa xử lý trong lịch sử đã tải, kể cả ở các trang khác, sẽ được đánh dấu Đã xử lý.</p>
+    <form method="dialog" class="history-confirm-actions">
+      <button class="outline" type="submit" value="cancel" autofocus>Hủy</button>
+      <button type="submit" value="resolve">Xử lý tất cả</button>
+    </form>
+  </dialog>
 {% endblock %}
 
 {% block scripts %}

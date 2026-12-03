@@ -71,15 +71,129 @@ test('complete composition renders SOS and measurements even when map library is
   const controller = mountDashboard({root, api, leaflet: null, timers});
   await controller.refresh();
   assert.equal(root.getElementById('bpm').textContent, '72');
-  assert.equal(root.getElementById('alerts').children[0].children[0].textContent, 'Nhấn nút SOS');
+  assert.equal(root.getElementById('alerts').children[0].children[0].children[0].textContent, 'Nhấn nút SOS');
   assert.match(root.getElementById('map').textContent, /Bản đồ chưa tải được/);
-  await root.getElementById('alerts').children[0].emit('click');
+  await root.getElementById('alerts').children[0].children[0].emit('click');
   assert.equal(root.getElementById('eventLocation').hidden, false);
   assert.match(root.getElementById('eventLocationMessage').textContent, /Chưa có tọa độ/);
   assert.equal(root.getElementById('bpm').textContent, '72');
   assert.equal([...timers.intervals.values()][0].milliseconds, 5000);
   controller.stop();
   assert.equal(timers.intervals.size, 0);
+});
+
+test('incoming events open the newest details and pulse once without reopening dismissed details', async () => {
+  const root = documentFixture(), timers = timersFixture(), {leaflet, calls} = leafletFixture();
+  const element = id => root.getElementById(id);
+  const panel = element('eventLocation'), flash = element('newEventFlash'), scrolls = [];
+  panel.scrollIntoView = options => scrolls.push(options);
+  const data = statusFixture();
+  const existing = data.alerts[0];
+  const controller = mountDashboard({root, leaflet, timers, api: {
+    status: async () => data, track: async () => ({points: []}),
+  }});
+
+  await controller.refresh();
+  assert.equal(panel.hidden, false);
+  assert.equal(flash.hidden, true);
+  assert.equal(timers.timeouts.length, 0);
+  assert.deepEqual(scrolls, []);
+
+  const firstSos = {...existing, id: 2, lat: 21, lon: 105};
+  const latest = {...existing, id: 3, event: 'high_bpm', bpm: 138, lat: 20, lon: 106};
+  data.alerts = [latest, firstSos, existing];
+  await controller.refresh();
+  assert.equal(element('eventLocationTitle').textContent, 'Khẩn cấp · Nhịp tim cao · 138 BPM');
+  assert.deepEqual(calls.circles, [[20, 106]]);
+  assert.equal(scrolls.length, 1);
+  assert.equal(flash.hidden, false);
+  assert.match(element('newEventAnnouncement').textContent, /Sự kiện mới.*138 BPM/);
+  assert.equal(timers.timeouts.length, 1);
+  assert.equal(timers.timeouts[0].milliseconds, 6000);
+
+  await element('closeEventLocation').emit('click');
+  data.alerts = [{...latest, resolved_at: 1050}, firstSos, existing];
+  await controller.refresh();
+  assert.equal(panel.hidden, true);
+  assert.equal(timers.timeouts.length, 1);
+
+  data.alerts.unshift({...existing, id: 4});
+  await controller.refresh();
+  assert.equal(panel.hidden, false);
+  assert.equal(element('eventLocationTitle').textContent, 'Nhấn nút SOS');
+  assert.match(element('eventLocationMessage').textContent, /Chưa có tọa độ/);
+  assert.equal(scrolls.length, 2);
+  assert.equal(timers.timeouts[0].cleared, true);
+  assert.equal(timers.timeouts.length, 2);
+  timers.timeouts[1].handler();
+  assert.equal(flash.hidden, true);
+  assert.equal(element('newEventAnnouncement').textContent, '');
+  controller.stop();
+});
+
+test('loading a history link takes priority over automatically opening existing events', async () => {
+  const root = documentFixture(), timers = timersFixture();
+  const linked = {...statusFixture().alerts[0], id: 42, event: 'low_bpm', bpm: 55};
+  const controller = mountDashboard({root, leaflet: null, timers, search: '?event=42', api: {
+    status: async () => statusFixture(), track: async () => ({points: []}),
+    alert: async () => ({item: linked}),
+  }});
+  await controller.refresh();
+  assert.equal(root.getElementById('eventLocationTitle').textContent, 'Cảnh báo nhịp tim thấp · 55 BPM');
+  assert.equal(root.getElementById('newEventFlash').hidden, true);
+  controller.stop();
+});
+
+test('resolving SOS clears the live route and the archived route opens on demand', async () => {
+  const root = documentFixture(), timers = timersFixture(), {leaflet, calls} = leafletFixture();
+  const element = id => root.getElementById(id);
+  const original = statusFixture().alerts[0];
+  const points = [{id: 2, ts: 1010, lat: 21, lon: 105}, {id: 3, ts: 1020, lat: 21.001, lon: 105}];
+  let item = original, archiveRequests = 0;
+  const api = {
+    status: async () => statusFixture({alerts: [item], last_location: points.at(-1)}),
+    track: async (device, hours, scope) => {
+      assert.equal(scope, 'sos');
+      return {sos: {id: item.id, resolved_at: item.resolved_at}, points: item.resolved_at ? [] : points};
+    },
+    resolveAlert: async id => {
+      assert.equal(id, original.id);
+      item = {...original, resolved_at: 1030};
+      return {item};
+    },
+    sosTrack: async id => {
+      assert.equal(id, original.id);
+      archiveRequests++;
+      return {points};
+    },
+  };
+  const controller = mountDashboard({root, api, leaflet, timers});
+  await controller.refresh();
+  assert.equal(calls.lines.length, 1);
+  const [detail, actions] = element('alerts').children[0].children;
+  await detail.emit('click');
+  assert.equal(element('resolveAlert').hidden, false);
+  await actions.children[1].emit('click');
+  await controller.refresh();
+  assert.equal(element('resolveAlert').hidden, true);
+  assert.equal(element('showSosTrack').hidden, false);
+  assert.match(element('alertResolutionStatus').textContent, /Đã xử lý lúc/);
+  assert.equal(element('alerts').children[0].children[1].children[0].textContent, 'Đã xử lý');
+  assert.equal(element('trackingStatus').textContent, 'Vụ SOS gần nhất đã xử lý');
+  assert.equal(calls.lines.length, 1);
+  assert.equal(calls.markers.length, 1);
+
+  await element('showSosTrack').emit('click');
+  assert.equal(calls.lines.length, 2);
+  assert.deepEqual(calls.bounds[0].positions, [[21, 105], [21.001, 105]]);
+  assert.equal(element('trackHours').disabled, true);
+  await controller.refresh();
+  assert.equal(archiveRequests, 1);
+  await element('closeEventLocation').emit('click');
+  await controller.refresh();
+  assert.equal(element('trackingStatus').textContent, 'Vụ SOS gần nhất đã xử lý');
+  assert.equal(element('trackHours').disabled, false);
+  controller.stop();
 });
 
 test('urgent low heart rate uses the saved measurement and estimated event time', async () => {
@@ -89,7 +203,7 @@ test('urgent low heart rate uses the saved measurement and estimated event time'
   const api = {status: async () => statusFixture({alerts: [alert]}), track: async () => ({points: []})};
   const controller = mountDashboard({root, api, leaflet: null, timers});
   await controller.refresh();
-  const button = root.getElementById('alerts').children[0];
+  const button = root.getElementById('alerts').children[0].children[0];
   assert.match(button.className, /danger/);
   assert.equal(button.children[0].textContent, 'Khẩn cấp · Nhịp tim thấp · 39 BPM');
   assert.ok(button.children[1].textContent.startsWith(formatTime(900)));

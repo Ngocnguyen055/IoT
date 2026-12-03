@@ -72,7 +72,7 @@ export function createMapView(root, leaflet = globalThis.L, {ResizeObserverImpl 
         firstPositionShown = true;
       }
     },
-    renderTrack(points, shown) {
+    renderTrack(points, shown, fit = false) {
       trackLayers.clearLayers();
       if (!shown) return;
       for (const segment of trackSegments(points)) {
@@ -82,6 +82,10 @@ export function createMapView(root, leaflet = globalThis.L, {ResizeObserverImpl 
       if (first) {
         leaflet.circleMarker(coordinates(first), {radius: 6, color: '#16a34a', fillOpacity: .9})
           .addTo(trackLayers).bindPopup('Điểm bắt đầu trong khoảng thời gian được chọn');
+        if (fit) {
+          map.fitBounds(points.map(coordinates).filter(Boolean), {padding: [20, 20], maxZoom: 17});
+          firstPositionShown = true;
+        }
       }
     },
     follow() {

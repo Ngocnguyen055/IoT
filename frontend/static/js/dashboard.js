@@ -7,8 +7,19 @@ const signalQualityText = new Map([
   ['noisy', 'Tín hiệu chưa ổn định — giữ yên tay và đo lại'],
 ]);
 
-export function createDashboardView(root) {
+export function createDashboardView(root, {timers = globalThis} = {}) {
   const element = id => root.getElementById(id);
+  const flash = element('newEventFlash');
+  const announcement = element('newEventAnnouncement');
+  let flashTimer = null;
+
+  function clearAlertFlash() {
+    if (flashTimer !== null) timers.clearTimeout(flashTimer);
+    flashTimer = null;
+    if (flash) flash.hidden = true;
+    if (announcement) announcement.textContent = '';
+  }
+
   return {
     render(data) {
       const latest = data.latest;
@@ -40,11 +51,20 @@ export function createDashboardView(root) {
     onLocate: handler => element('locate').addEventListener('click', handler),
     locateBusy: busy => { element('locate').disabled = busy; },
     commandMessage: message => { element('commandMessage').textContent = message; },
+    flashAlert(label) {
+      if (announcement) announcement.textContent = `Sự kiện mới · ${label}`;
+      if (!flash) return;
+      if (flashTimer !== null) timers.clearTimeout(flashTimer);
+      flash.hidden = false;
+      flashTimer = timers.setTimeout(clearAlertFlash, 6000);
+    },
+    clearAlertFlash,
   };
 }
 
-export function createDashboardController({api, view, alerts, location, tracking, timers = globalThis}) {
+export function createDashboardController({api, view, alerts, location, tracking, onLatestEvent = () => {}, timers = globalThis}) {
   let device = DEFAULT_DEVICE, pendingRefresh = null, interval = null;
+  let latestEventId = null;
 
   function refresh() {
     if (pendingRefresh) return pendingRefresh;
@@ -54,6 +74,14 @@ export function createDashboardController({api, view, alerts, location, tracking
         device = view.render(data);
         location.render(data.last_location, data.now, data.last_location?.device_id || data.latest?.device_id);
         alerts.render(data.alerts);
+        const latestEvent = data.alerts[0];
+        if (latestEventId === null) {
+          latestEventId = latestEvent?.id ?? 0;
+          if (latestEvent && latestEvent.resolved_at == null) onLatestEvent(latestEvent, false);
+        } else if (latestEvent && latestEvent.id > latestEventId) {
+          latestEventId = latestEvent.id;
+          onLatestEvent(latestEvent, true);
+        }
         void tracking.refresh(device);
       } catch (error) {
         if (!(error instanceof LoginRequiredError)) view.error(error);
@@ -86,6 +114,7 @@ export function createDashboardController({api, view, alerts, location, tracking
     stop() {
       if (interval !== null) timers.clearInterval(interval);
       interval = null;
+      view.clearAlertFlash();
     },
   };
 }

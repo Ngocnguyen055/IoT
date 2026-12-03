@@ -31,7 +31,7 @@ test('401 on any API redirects once and returns a distinct authentication error'
   assert.equal(redirects, 1);
 });
 
-test('single event lookup encodes the ID and keeps the common request contract', async () => {
+test('event lookup and resolution encode the ID and use the common session', async () => {
   let call;
   const api = createApi({fetchImpl: async (url, options) => {
     call = {url, options};
@@ -41,6 +41,14 @@ test('single event lookup encodes the ID and keeps the common request contract',
   assert.equal(call.url, '/api/alerts/42%20%2F%3F');
   assert.equal(call.options.credentials, 'same-origin');
   assert.equal(call.options.cache, 'no-store');
+  assert.deepEqual(await api.resolveAlert('42 /?'), {item: {id: 42}});
+  assert.equal(call.url, '/api/alerts/42%20%2F%3F/resolve');
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(call.options.body), {});
+  assert.equal(call.options.credentials, 'same-origin');
+  await api.resolveAlert(42, 90);
+  assert.equal(call.url, '/api/alerts/42/resolve?snapshot=90');
 });
 
 test('alert history includes only supplied cursors and preserves an empty snapshot', async () => {

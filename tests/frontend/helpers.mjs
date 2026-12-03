@@ -50,14 +50,16 @@ export function timersFixture() {
     setInterval(handler, milliseconds) { intervals.set(++nextId, {handler, milliseconds}); return nextId; },
     clearInterval(id) { intervals.delete(id); },
     setTimeout(handler, milliseconds) { timeouts.push({handler, milliseconds}); return timeouts.length; },
+    clearTimeout(id) { if (timeouts[id - 1]) timeouts[id - 1].cleared = true; },
   };
 }
 
 export function leafletFixture() {
-  const calls = {views: [], markers: [], lines: [], circles: [], circleLayers: [], clears: 0, tiles: [], resizes: [], maxZooms: []};
+  const calls = {views: [], bounds: [], markers: [], lines: [], circles: [], circleLayers: [], clears: 0, tiles: [], resizes: [], maxZooms: []};
   const mapEvents = new Map();
   const map = {
     setView(position, zoom) { calls.views.push({position, zoom}); return this; },
+    fitBounds(positions, options) { calls.bounds.push({positions, options}); return this; },
     setMaxZoom(value) { calls.maxZooms.push(value); return this; },
     invalidateSize(options) { calls.resizes.push(options); return this; },
     on(name, handler) { mapEvents.set(name, handler); return this; },

@@ -201,6 +201,31 @@ class MongoDBRepository:
         return public_reading(self.readings.find_one({"_id": identifier, **alert_filter()}))
 
     @storage_errors
+    def latest_sos(self, device_id):
+        rows = self.readings.find({"device_id": device_id, "event": "button"}).hint(ALERT_INDEX)
+        return public_reading(next(rows.sort("_id", DESCENDING).limit(1), None))
+
+    @storage_errors
+    def resolve_alert(self, identifier, timestamp):
+        identity = {"_id": identifier, **alert_filter()}
+        updated = self.readings.find_one_and_update({**identity, "resolved_at": None},
+                                                    {"$set": {"resolved_at": timestamp}},
+                                                    return_document=ReturnDocument.AFTER)
+        return public_reading(updated if updated is not None else self.readings.find_one(identity))
+
+    @storage_errors
+    def resolve_all_alerts(self, snapshot, timestamp):
+        query = {**alert_filter(snapshot), "resolved_at": None}
+        update = [{"$set": {"resolved_at": {"$max": ["$ts", timestamp]}}}]
+        result = self._with_transaction(lambda session: self.readings.update_many(query, update, session=session))
+        return result.modified_count
+
+    @storage_errors
+    def has_unresolved_alerts(self, snapshot):
+        query = {**alert_filter(snapshot), "resolved_at": None}
+        return next(self.readings.find(query, {"_id": 1}).hint(ALERT_INDEX).limit(1), None) is not None
+
+    @storage_errors
     def alert_page(self, snapshot=None, before=None, after=None):
         query = alert_filter(snapshot, before, after)
         direction = ASCENDING if after is not None else DESCENDING
@@ -220,8 +245,8 @@ class MongoDBRepository:
         return alert_page_result([public_reading(row) for row in rows], snapshot, has_previous=has_previous, has_next=has_next)
 
     @storage_errors
-    def track_points(self, device_id, since):
-        query = {**DEVICE_POSITION_FILTER, "device_id": device_id, "ts": {"$gte": since}}
+    def track_points(self, device_id, since, until=2**63 - 1):
+        query = {**DEVICE_POSITION_FILTER, "device_id": device_id, "ts": {"$gte": since, "$lte": until}}
         rows = list(self.readings.find(query).hint(DEVICE_LOCATION_INDEX).sort("_id", DESCENDING).limit(1000))
         return [{"id": int(row["_id"]), **{key: row.get(key) for key in ("ts", "lat", "lon", "gps_satellites", "event")}}
                 for row in reversed(rows)]

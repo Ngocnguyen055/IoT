@@ -1,6 +1,6 @@
 # Lời thuyết trình hệ thống cảnh báo SOS qua 4G
 
-**Nhóm 12** · Khoảng 3–4 phút cho lời nói, chưa tính thời gian chờ khi demo. [Slide Hệ thống SOS](../slide/He-thong-SOS.pptx)
+**Nhóm 12** · Khoảng 4 phút cho lời nói, chưa tính thời gian chờ khi demo. [Slide Hệ thống SOS](../slide/He-thong-SOS.pptx)
 
 ## Slide 3–4 · Bài toán và cách hệ thống hoạt động
 
@@ -21,8 +21,16 @@
 > Bình thường, thiết bị gửi số đo định kỳ. Khi bấm nút, ESP32 gom sự kiện SOS và các số đo đang có thành một bản tin JSON rồi ưu tiên gửi. Modem dùng mạng 4G để kết nối Internet và dùng HTTPS để gửi bản tin. Cloudflare Tunnel chuyển yêu cầu về Flask trên máy tính.
 >
 > Thiết bị cũng có thể cảnh báo tự động khi nhịp tim quá cao, quá thấp hoặc SpO₂ giảm dưới ngưỡng cài đặt.
+
+### Edge AI đánh giá chất lượng tín hiệu PPG
+
+> Khi đặt ngón tay lên MAX30102, cảm biến thu tín hiệu quang gọi là PPG. Nhóm em dùng **PPGNet** của **Somkene Onwusika**, một mạng nơ-ron tích chập một chiều (CNN 1D) đã được huấn luyện sẵn trên bộ dữ liệu PPG-DaLiA. Mô hình đọc khoảng 8 giây tín hiệu và phân loại thành **ổn định** hoặc **có nhiễu**.
 >
-> Nhóm em có thêm phần Edge AI để đánh giá tín hiệu ngón tay có bị nhiễu hay không. Phần này chạy ngay trên ESP32. Nếu thu đủ tín hiệu, web có thể hiện dạng sóng trong khoảng 5 giây trước lúc bấm SOS để xem lại.
+> Để đưa mô hình lên mạch, nhóm em tải trọng số đã học từ GitHub. Script Python chuyển trọng số sang file header C++. Nhóm em dùng Arduino IDE để biên dịch và nạp chung với firmware. Khi đo, ESP32 tự chạy mô hình ngay trên mạch nên phần này gọi là Edge AI.
+>
+> Khi tín hiệu có nhiễu, web nhắc người dùng giữ yên tay và đo lại. Kết quả AI cũng được lưu cùng cảnh báo nhịp tim hoặc SpO₂ để lúc xem lại, người theo dõi biết chất lượng tín hiệu lúc cảnh báo phát sinh.
+
+*Bản gốc là file `ppgnet.pt`. Trong dự án, `scripts/prepare_ppgnet.py` tạo `ppgnet_model.local.h` cạnh file firmware.* [Nguồn PPGNet trên GitHub](https://github.com/onwusikasomkenechukwu/ppg-sqi-cnn) · [Hướng dẫn chuẩn bị mô hình](../firmware/ESP32_Firmware/README.md#chuẩn-bị-mô-hình-một-lần)
 
 ### Giao thức và dữ liệu trên từng đoạn
 
@@ -46,13 +54,20 @@ ESP32 dùng **POST** để gửi dữ liệu và **GET** để hỏi xem có l�
 >
 > Người theo dõi cũng có thể bấm **Yêu cầu định vị**. Ở lần kiểm tra lệnh tiếp theo, thiết bị gửi phản hồi và kèm tọa độ nếu đang có dữ liệu đủ mới.
 
+### Theo dõi hành trình (tracking)
+
+> Mỗi điểm vị trí lưu trong MongoDB có vĩ độ, kinh độ và thời gian ghi nhận. Web nối các điểm của thiết bị theo thứ tự thời gian để vẽ đường đi. Nếu hai điểm liên tiếp cách nhau hơn 2 phút, web ngắt đường tại chỗ đó.
+>
+> Khi có SOS mới, Trang chủ ưu tiên theo dõi hành trình từ lúc vụ SOS đó phát sinh. Khi người theo dõi bấm **Đã xử lý**, đường đi của vụ việc được ẩn trên Trang chủ. Muốn xem lại, vào **Lịch sử**, chọn sự kiện SOS rồi bấm **Xem hành trình**.
+
 ## Slide 13 · Demo và kết quả
 
 **Chuẩn bị trước khi nói.** Mở web, kết nối thiết bị qua 4G và kiểm tra dòng **Gói dữ liệu cuối** đang cập nhật. [Hướng dẫn chạy web](../Huong-dan-chay-web.md)
 
-1. **Cho xem số đo trên Trang chủ.** Giữ ngón tay yên trên cảm biến khoảng 10 giây trước khi bấm SOS để ESP32 thu đủ mẫu cho dạng sóng.
-2. **Bấm SOS và mở sự kiện mới.** Nói “Đây là cảnh báo vừa tạo từ nút trên mạch.” Chỉ thời gian và dạng sóng nếu đã tải xong. Nếu sóng đang gửi, bấm **Tải lại dạng sóng** sau khi gói dữ liệu đến.
-3. **Thử lệnh định vị nếu còn thời gian.** Bấm **Yêu cầu định vị** và mở phản hồi mới. Nếu sự kiện chưa có tọa độ, nói “Thiết bị đã phản hồi lệnh. Lần này bộ GPS chưa lấy được vị trí.”
+1. **Cho xem số đo và kết quả Edge AI.** Giữ ngón tay yên trên cảm biến khoảng 8–10 giây rồi đợi bản tin tiếp theo. Chỉ dòng **Chất lượng tín hiệu PPG** trên Trang chủ.
+2. **Bấm SOS.** Khi web tự mở sự kiện mới, chỉ thời gian và vị trí nếu có. Nói “Đây là cảnh báo vừa tạo từ nút trên mạch.”
+3. **Cho xem hành trình và kết thúc vụ SOS.** Nếu có đủ điểm vị trí, chỉ đường xanh trên bản đồ. Bấm **Đã xử lý**, rồi vào **Lịch sử → chọn SOS → Xem hành trình** để mở lại.
+4. **Thử lệnh định vị nếu còn thời gian.** Bấm **Yêu cầu định vị** và mở phản hồi mới. Nếu sự kiện chưa có tọa độ, nói “Thiết bị đã phản hồi lệnh. Lần này hệ thống chưa có tọa độ để lưu cùng sự kiện.”
 
 > Trong lượt thử trong phòng, nhóm em đã nhận 28 bản tin qua 4G, gồm số đo, cảnh báo SOS và phản hồi định vị. GPS trên mạch chưa lấy được tọa độ trong lượt đó. Phần đã xác nhận là khi bấm nút thật, cảnh báo lên web và có thể mở lại từ lịch sử.
 
@@ -61,5 +76,5 @@ ESP32 dùng **POST** để gửi dữ liệu và **GET** để hỏi xem có l�
 ## Nếu thầy hỏi thêm
 
 - **Mạng 4G chập chờn thì sao?** Thiết bị giữ SOS trong bộ nhớ để thử gửi lại. Nếu thiết bị mất nguồn trước khi gửi xong, bản tin đang chờ có thể mất.
-- **Có ghim trên bản đồ mà sự kiện lại trống vị trí là sao?** Ghim là vị trí hợp lệ gần nhất. Sự kiện chỉ hiện tọa độ được ghi cùng lúc với cảnh báo.
+- **Có ghim trên bản đồ mà sự kiện lại trống vị trí là sao?** Ghim hiển thị vị trí hợp lệ gần nhất. Chi tiết sự kiện lấy tọa độ đã lưu cùng bản ghi cảnh báo. Điểm vị trí gửi đến sau có thể cập nhật ghim trên bản đồ.
 - **Phần trăm pin lấy từ đâu?** Thiết bị ước tính từ điện áp đo được, nên con số có thể thay đổi theo tải hoặc khi sạc.

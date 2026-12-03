@@ -105,6 +105,7 @@ class SchemaInitializationTests(unittest.TestCase):
         del previous["properties"]["occurred_at"]
         del previous["properties"]["signal_quality"]
         del previous["properties"]["location_ts"]
+        del previous["properties"]["resolved_at"]
         old = Reading(1, "device-a", 1000, "telemetry").to_document()
         self.repository.readings.insert_one(old)
         with self.assertRaises(ValueError):

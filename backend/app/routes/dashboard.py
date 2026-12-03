@@ -30,7 +30,8 @@ def alerts():
 @blueprint.get("/track")
 @admin_auth
 def track():
-    return jsonify(service().track(request.args.get("device_id", "ngoc-01"), request.args.get("hours", "24")))
+    return jsonify(service().track(request.args.get("device_id", "ngoc-01"), request.args.get("hours", "24"),
+                                   sos_scope=request.args.get("scope") == "sos"))
 
 
 @blueprint.get("/alerts/<reading_id>")
@@ -40,6 +41,32 @@ def alert_detail(reading_id):
     if item is None:
         return jsonify(error="Không tìm thấy sự kiện."), 404
     return jsonify(item=item)
+
+
+@blueprint.post("/alerts/<reading_id>/resolve")
+@admin_auth
+def resolve_alert(reading_id):
+    if not isinstance(request.get_json(silent=True), dict):
+        return jsonify(error="JSON required"), 400
+    result = service().resolve_alert(reading_id, request.args.get("snapshot"))
+    if result is None:
+        return jsonify(error="Không tìm thấy sự kiện."), 404
+    return jsonify(result)
+
+
+@blueprint.post("/alerts/resolve-all")
+@admin_auth
+def resolve_all_alerts():
+    return jsonify(resolved=service().resolve_all_alerts(request.get_json(silent=True)))
+
+
+@blueprint.get("/alerts/<reading_id>/track")
+@admin_auth
+def sos_track(reading_id):
+    result = service().sos_track(reading_id)
+    if result is None:
+        return jsonify(error="Không tìm thấy sự kiện SOS."), 404
+    return jsonify(result)
 
 
 @blueprint.get("/alerts/<reading_id>/waveform")

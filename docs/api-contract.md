@@ -113,6 +113,7 @@ Lần đầu gọi không có query string. Phản hồi:
   "pagination": {
     "page_size": 20,
     "snapshot": 0,
+    "has_unresolved": false,
     "has_previous": false,
     "has_next": false,
     "previous_after": null,
@@ -127,13 +128,23 @@ Khi có dữ liệu, `items` có cùng trường như một dòng số đo của
 - Xem mới hơn: `?snapshot=<snapshot>&after=<previous_after>`.
 - Về mới nhất: gọi lại không có query string.
 
+`has_unresolved` cho biết còn sự kiện chưa xử lý tính đến `snapshot`, kể cả ở những trang khác.
+
 `before` và `after` loại trừ nhau; phải có snapshot đi cùng. Snapshot là số nguyên 0…2⁶³−1; cursor là số nguyên 1…snapshot, viết bằng chữ số ASCII. Tham số sai trả 400. `has_previous`/`has_next` quyết định nút điều hướng; cursor không áp dụng trả null. Không trả tổng số trang và không chạy `count_documents` cho mỗi lượt xem. Xem [thiết kế truy vấn](alert-history.md).
 
 ## `GET /api/alerts/<reading_id>`
 
 Dùng session admin. Đọc đúng một sự kiện theo ID, kể cả khi đã nằm ngoài 8 sự kiện của Trang chủ hoặc khoảng lịch sử GPS đang chọn. Trả 200, `{"item": <dòng số đo>}` với cùng trường như `/api/status`. Chấp nhận các loại sự kiện của `/api/alerts`. ID không tồn tại hoặc trỏ tới telemetry trả 404 JSON. ID phải là số nguyên ASCII 1…2⁶³−1. Sai định dạng hoặc phạm vi trả 400. Khóa thiết bị không thay thế được session admin.
 
-Tọa độ và thời gian là giá trị đã lưu cùng sự kiện. Khi lat/lon null, API giữ null; không thay bằng vị trí mới nhất. MongoDB đọc theo khóa `_id`, SQLite đọc theo khóa chính `id`; không tải toàn bộ lịch sử để tìm sự kiện. Đây là API chỉ đọc, không tạo bản tin, không sửa lệnh thiết bị và không yêu cầu schema/index mới.
+Tọa độ và thời gian là giá trị đã lưu cùng sự kiện. Khi lat/lon null, API giữ null. MongoDB đọc sự kiện theo khóa `_id`, SQLite đọc theo khóa chính `id`.
+
+## Xử lý sự kiện
+
+- `POST /api/alerts/<reading_id>/resolve` dùng session admin và nhận JSON `{}`. Trả `{"item": <sự kiện>}` với `resolved_at` là thời điểm server ghi nhận xử lý, theo Unix giây. Gửi lại cùng ID giữ thời điểm xử lý đầu tiên. ID hợp lệ nhưng không trỏ tới một sự kiện trong lịch sử trả 404.
+- Khi gửi thêm `?snapshot=<snapshot>` vào yêu cầu xử lý một sự kiện, phản hồi có `has_unresolved` cho lịch sử tính đến mốc này.
+- `POST /api/alerts/resolve-all` dùng session admin và nhận `{"snapshot":"42"}` với `snapshot` lấy từ phân trang lịch sử. Đánh dấu tất cả sự kiện chưa xử lý có ID đến mốc này và trả `{"resolved": <số sự kiện vừa xử lý>}`. Gửi lại cùng mốc giữ thời điểm xử lý đã lưu.
+- Khi sự kiện đã xử lý, `resolved_at` xuất hiện trong chi tiết, danh sách cảnh báo và lịch sử của sự kiện đó. Đối với SOS, mốc này cũng kết thúc hành trình của vụ việc.
+- `GET /api/alerts/<reading_id>/track` dùng session admin. Trả `{"points": [...]}` của thiết bị từ lúc SOS phát sinh đến lúc xử lý. Với SOS đang mở, khoảng thời gian kết thúc ở hiện tại. ID hợp lệ nhưng không trỏ tới SOS trả 404.
 
 ## Dạng sóng PPG của SOS
 
@@ -154,6 +165,8 @@ HTTP 200:
 ```
 
 Chỉ lấy điểm có đủ lat/lon, đúng thiết bị và nằm trong khoảng yêu cầu. Mỗi điểm gồm `id`, `ts`, `lat`, `lon`, `gps_satellites`, `event`. Với lịch sử chỉ có bản tin ESP32, lấy tối đa 1000 dòng mới nhất theo ID rồi trả theo ID tăng dần. Khi có điểm `event: "location"`, trộn theo thời gian đo và giữ tối đa 1000 điểm cuối. Tọa độ sao vào bản tin từ điểm đã có không tạo thêm điểm trùng trên hành trình. Nếu chưa có điểm nào, trả mảng rỗng.
+
+Trang chủ thêm `scope=sos` để xem đường đi của SOS mới nhất trên thiết bị. Kết quả có thêm `sos` gồm `id`, `started_at` và `resolved_at`. Khi SOS đang mở, chỉ lấy điểm từ lúc phát sinh trong khoảng đã chọn. Khi SOS mới nhất đã xử lý, trả `points: []`. Nếu thiết bị chưa có SOS, `sos` bằng `null` và vẫn trả hành trình trong khoảng đã chọn.
 
 ## Lưu ý cho giai đoạn sau
 

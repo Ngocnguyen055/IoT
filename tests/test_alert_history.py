@@ -80,7 +80,24 @@ class HistoryContract:
         for parameters in ({}, {"snapshot": 0}):
             result = self.page(**parameters)
             self.assertEqual(result, {"items": [], "pagination": {"snapshot": 0, "page_size": 20,
-                "has_previous": False, "has_next": False, "previous_after": None, "next_before": None}})
+                "has_unresolved": False, "has_previous": False, "has_next": False,
+                "previous_after": None, "next_before": None}})
+
+    def test_unresolved_state_includes_events_on_older_pages(self):
+        ids = self.seed(21)
+        snapshot, oldest = ids[0], ids[-1]
+        for identifier in ids[:-1]:
+            self.assertEqual(self.client.post(f"/api/alerts/{identifier}/resolve", json={}).status_code, 200)
+        page = self.page()
+        self.assertTrue(all("resolved_at" in row for row in page["items"]))
+        self.assertTrue(page["pagination"]["has_unresolved"])
+
+        url = f"/api/alerts/{oldest}/resolve?snapshot="
+        self.assertEqual(self.client.post(url + "invalid", json={}).status_code, 400)
+        result = self.client.post(url + str(snapshot), json={}).json
+        self.assertFalse(result["has_unresolved"])
+        self.assertIn("resolved_at", result["item"])
+        self.assertFalse(self.page(snapshot=snapshot)["pagination"]["has_unresolved"])
 
     def test_forward_and_backward_cover_all_alerts_with_no_telemetry_or_duplicates(self):
         expected = self.seed()

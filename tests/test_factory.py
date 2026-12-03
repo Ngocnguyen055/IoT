@@ -75,6 +75,8 @@ class FactoryTests(unittest.TestCase):
             ("/api/device/command", "GET"), ("/api/status", "GET"), ("/api/track", "GET"),
             ("/api/command", "POST"), ("/api/dashboard", "GET"), ("/api/alerts", "GET"),
             ("/api/alerts/<reading_id>", "GET"),
+            ("/api/alerts/<reading_id>/resolve", "POST"), ("/api/alerts/<reading_id>/track", "GET"),
+            ("/api/alerts/resolve-all", "POST"),
             ("/api/device/sos-waveform/<reading_id>", "POST"), ("/api/alerts/<reading_id>/waveform", "GET"),
             ("/api/phone/location", "POST"),
             ("/api/location", "POST"),

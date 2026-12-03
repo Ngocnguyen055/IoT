@@ -20,7 +20,7 @@ test('clicking an alert shows its recorded coordinates without moving them with 
   const selected = event({device_id: '<img src=x onerror=alert(1)>'});
   const alerts = createAlertsView(root, {onSelect: item => selection.select(item)});
   alerts.render([selected]);
-  const button = element('alerts').children[0];
+  const button = element('alerts').children[0].children[0];
   assert.equal(button.tagName, 'button');
   await button.emit('click');
   assert.equal(element('eventLocation').hidden, false);
@@ -33,8 +33,13 @@ test('clicking an alert shows its recorded coordinates without moving them with 
   assert.deepEqual(calls.markers[0].position, [21, 105]);
   assert.deepEqual(calls.circleLayers[0].position, [0, 0]);
   const popup = calls.circleLayers[0].popup;
-  assert.match(popup.textContent, /<img src=x/);
-  assert.equal(popup.children[1].children.length, 0);
+  assert.match(popup.children[1].textContent, /^\d{1,2}:\d{2}:\d{2}, \d{1,2}\/\d{1,2}\/\d{4} • /);
+  const [separator, deviceName] = popup.children[1].children;
+  assert.equal(separator.className, 'event-map-popup-separator');
+  assert.equal(separator.textContent.trim(), '•');
+  assert.equal(deviceName.textContent, selected.device_id);
+  assert.equal(deviceName.children.length, 0);
+  assert.equal(popup.children[2].textContent, '0.000000, 0.000000');
   assert.equal(calls.circleLayers[0].popupOpen, true);
 });
 
@@ -52,22 +57,35 @@ test('events without GPS explain the missing location and never reuse the latest
   assert.deepEqual(calls.markers[0].position, [21, 105]);
 });
 
-test('health event details and map popup retain the measurement saved with the selected event', () => {
+test('health event details show the measurement and PPG quality saved with the selected event', () => {
   const {selection, calls, element} = fixture();
-  selection.select(event({event: 'high_bpm', bpm: 145, spo2: 98}));
+  selection.select(event({event: 'high_bpm', bpm: 145, spo2: 98, signal_quality: 'noisy'}));
   assert.equal(element('eventLocationTitle').textContent, 'Khẩn cấp · Nhịp tim cao · 145 BPM');
   assert.equal(calls.circleLayers[0].popup.children[0].textContent, 'Khẩn cấp · Nhịp tim cao · 145 BPM');
-  selection.select(event({event: 'low_spo2', bpm: 80, spo2: 87}));
+  assert.equal(element('eventSignalQuality').hidden, false);
+  assert.equal(element('eventSignalQualityText').textContent, 'Tín hiệu có nhiễu');
+  selection.select(event({event: 'low_spo2', bpm: 80, spo2: 87, signal_quality: 'clean'}));
   assert.equal(element('eventLocationTitle').textContent, 'Khẩn cấp · SpO₂ thấp · 87%');
   assert.equal(calls.circleLayers[1].popup.children[0].textContent, 'Khẩn cấp · SpO₂ thấp · 87%');
+  assert.equal(element('eventSignalQualityText').textContent, 'Tín hiệu ổn định');
+  selection.select(event({event: 'low_bpm', bpm: 38, lat: null, lon: null}));
+  assert.equal(element('eventSignalQuality').hidden, false);
+  assert.equal(element('eventSignalQualityText').textContent, 'Chưa có kết quả');
+  selection.select(event({event: 'remote'}));
+  assert.equal(element('eventSignalQuality').hidden, true);
 });
 
 test('history links load a single original event even if it is absent from the home list', async () => {
   const requested = [];
-  const {selection, calls, element} = fixture({search: '?event=42', api: {alert: async id => { requested.push(id); return {item: event({id: 42, device_id: 'saved-device-42'})}; }}});
+  const {selection, calls, element} = fixture({search: '?event=42', api: {alert: async id => {
+    requested.push(id);
+    return {item: event({id: 42, device_id: 'saved-device-42', event: 'low_bpm', signal_quality: 'clean'})};
+  }}});
   await selection.openLinked();
   assert.deepEqual(requested, ['42']);
   assert.match(element('eventLocationTime').textContent, /saved-device-42/);
+  assert.equal(element('eventSignalQuality').hidden, false);
+  assert.equal(element('eventSignalQualityText').textContent, 'Tín hiệu ổn định');
   assert.equal(calls.circleLayers.length, 1);
 });
 

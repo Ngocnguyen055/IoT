@@ -154,6 +154,107 @@ class ApiContractTests(unittest.TestCase):
             self.assertEqual(alerts[0]["location_ts"], point["ts"])
             self.assertEqual(alerts[2]["gps_satellites"], 5)
 
+    def test_resolved_sos_archives_its_route_and_the_next_sos_starts_a_new_one(self):
+        now = 1800001000
+        track_url = "/api/track?device_id=ngoc-01&hours=1"
+        headers = {"X-Location-Key": TEST_CONFIG["LOCATION_UPLOAD_KEY"]}
+        point = {"device_id": "ngoc-01", "lat": 21, "lon": 105, "gps_satellites": 8}
+        with patch("backend.app.services.monitoring.time.time", return_value=now) as clock:
+            self.login()
+            self.assertEqual(self.client.post("/api/location", headers=headers, json={**point, "ts": now - 60}).status_code, 200)
+            self.assertEqual(len(self.client.get(track_url + "&scope=sos").json["points"]), 1)
+            self.assertEqual(self.post_reading(event="button", event_age_s=10).status_code, 200)
+            sos = self.client.get("/api/dashboard").json["alerts"][0]
+            detail = f"/api/alerts/{sos['id']}"
+            clock.return_value = now + 20
+            self.assertEqual(self.client.post("/api/location", headers=headers, json={**point, "ts": now - 4}).status_code, 200)
+            self.assertEqual(self.post_reading(lat=21.1, lon=105).status_code, 200)
+            active = self.client.get(track_url + "&scope=sos").json
+            self.assertEqual(active["sos"], {"id": sos["id"], "started_at": now - 10, "resolved_at": None})
+            self.assertEqual([p["ts"] for p in active["points"]], [now - 4, now + 20])
+
+            anonymous = self.app.test_client()
+            self.assertEqual(anonymous.post(detail + "/resolve", json={}, headers=self.headers).status_code, 401)
+            self.assertEqual(anonymous.get(detail + "/track").status_code, 401)
+            self.assertEqual(self.client.post(detail + "/resolve").status_code, 400)
+            resolved = self.client.post(detail + "/resolve", json={})
+            self.assertEqual(resolved.json, {"item": {**sos, "resolved_at": now + 20}})
+            self.assertEqual(self.client.get(detail).json, resolved.json)
+            self.assertEqual(self.client.get("/api/alerts").json["items"][0], resolved.json["item"])
+
+            clock.return_value = now + 40
+            self.assertEqual(self.client.post(detail + "/resolve", json={}).json, resolved.json)
+            self.assertEqual(self.post_reading(lat=22, lon=105).status_code, 200)
+            latest = self.client.get("/api/dashboard").json["latest"]
+            self.assertEqual(latest["lat"], 22)
+            self.assertEqual(self.client.post(f"/api/alerts/{latest['id']}/resolve", json={}).status_code, 404)
+            self.assertEqual(self.client.get(track_url + "&scope=sos").json["points"], [])
+            self.assertEqual(self.client.get(detail + "/track").json["points"], active["points"])
+            self.assertEqual(len(self.client.get(track_url).json["points"]), 4)
+
+            clock.return_value = now + 60
+            self.assertEqual(self.post_reading(event="button", lat=23, lon=105).status_code, 200)
+            next_track = self.client.get(track_url + "&scope=sos").json
+            self.assertGreater(next_track["sos"]["id"], sos["id"])
+            self.assertIsNone(next_track["sos"]["resolved_at"])
+            self.assertEqual([p["ts"] for p in next_track["points"]], [now + 60])
+            self.assertEqual(self.client.get(detail + "/track").json["points"], active["points"])
+
+    def test_health_and_location_alerts_can_be_resolved_without_creating_an_sos_track(self):
+        self.login()
+        for event in ("low_bpm", "high_bpm", "low_spo2", "remote"):
+            with self.subTest(event=event):
+                self.assertEqual(self.post_reading(event=event).status_code, 200)
+                item = self.client.get("/api/alerts").json["items"][0]
+                detail = f"/api/alerts/{item['id']}"
+                self.assertNotIn("resolved_at", item)
+                result = self.client.post(detail + "/resolve", json={})
+                self.assertEqual(result.status_code, 200)
+                self.assertGreaterEqual(result.json["item"]["resolved_at"], item["ts"])
+                self.assertEqual(self.client.get(detail).json, result.json)
+                self.assertEqual(self.client.get(detail + "/track").status_code, 404)
+        self.assertIsNone(self.client.get("/api/track?scope=sos").json["sos"])
+
+    def test_resolve_all_updates_older_pages_without_overwriting_resolved_or_newer_events(self):
+        now = 1800001000
+        bulk = "/api/alerts/resolve-all"
+        with patch("backend.app.services.monitoring.time.time", return_value=now) as clock:
+            self.login()
+            self.seed([("ngoc-01", now - 1, "button", None, None),
+                       ("ngoc-01", now - 1, "telemetry", None, None),
+                       ("ngoc-01", now + 30, "remote", None, None),
+                       *[("ngoc-01", now - 1, "high_bpm", None, None)] * 21])
+            first = self.client.get("/api/alerts").json
+            self.assertEqual(len(first["items"]), 20)
+            self.assertTrue(first["pagination"]["has_next"])
+            snapshot = first["pagination"]["snapshot"]
+            body = {"snapshot": str(snapshot)}
+            existing = self.client.post("/api/alerts/1/resolve", json={}).json["item"]
+            self.assertEqual(existing["resolved_at"], now)
+
+            anonymous = self.app.test_client()
+            self.assertEqual(anonymous.post(bulk, json=body, headers=self.headers).status_code, 401)
+            for invalid in ({}, {"snapshot": None}, {"snapshot": True}, {"snapshot": "-1"}, {"snapshot": str(2**63)}):
+                self.assertEqual(self.client.post(bulk, json=invalid).status_code, 400)
+            self.assertEqual(self.client.get("/api/alerts/3").json["item"].get("resolved_at"), None)
+
+            clock.return_value = now + 20
+            self.assertEqual(self.post_reading(event="button").status_code, 200)
+            self.assertEqual(self.client.post(bulk, json=body).json, {"resolved": 22})
+            page = self.client.get("/api/alerts").json["items"]
+            self.assertGreater(page[0]["id"], snapshot)
+            self.assertNotIn("resolved_at", page[0])
+            self.assertTrue(all(item["resolved_at"] == now + 20 for item in page[1:]))
+            older = self.client.get("/api/alerts", query_string={"snapshot": snapshot, "before": first["pagination"]["next_before"]}).json
+            self.assertFalse(older["pagination"]["has_unresolved"])
+            self.assertTrue(self.client.get("/api/alerts").json["pagination"]["has_unresolved"])
+            self.assertEqual([(item["id"], item["resolved_at"]) for item in older["items"]], [(4, now + 20), (3, now + 30), (1, now)])
+            telemetry = next(item for item in self.client.get("/api/status").json["history"] if item["id"] == 2)
+            self.assertNotIn("resolved_at", telemetry)
+            clock.return_value = now + 60
+            self.assertEqual(self.client.post(bulk, json=body).json, {"resolved": 0})
+            self.assertEqual(self.client.get("/api/alerts/1").json["item"], existing)
+
     def test_sos_waveform_round_trip_and_idempotent_upload(self):
         sos = self.client.post("/api/device/telemetry?waveform=1", headers=self.headers,
                                json={"event": "button", "device_id": "test-unit"})
@@ -238,9 +339,13 @@ class ApiContractTests(unittest.TestCase):
     def test_urgent_low_bpm_preserves_event_time_and_measurements(self):
         self.login()
         response = self.post_reading(event="low_bpm", severity="urgent", event_age_s=90, bpm=39,
-                                     spo2=96, lat=21, lon=105)
+                                     spo2=96, lat=21, lon=105, signal_quality="noisy")
         self.assertEqual(response.status_code, 200)
-        alert = self.client.get("/api/dashboard").json["alerts"][0]
+        self.assertEqual(self.post_reading(signal_quality="clean").status_code, 200)
+        dashboard = self.client.get("/api/dashboard").json
+        alert = dashboard["alerts"][0]
+        self.assertEqual(dashboard["latest"]["signal_quality"], "clean")
+        self.assertEqual(alert["signal_quality"], "noisy")
         self.assertEqual((alert["event"], alert["severity"], alert["bpm"]), ("low_bpm", "urgent", 39))
         self.assertEqual((alert["lat"], alert["lon"], alert["spo2"]), (21, 105, 96))
         self.assertEqual(alert["ts"] - alert["occurred_at"], 90)

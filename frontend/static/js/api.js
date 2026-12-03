@@ -27,6 +27,18 @@ export function createApi({fetchImpl = globalThis.fetch.bind(globalThis), onUnau
   return {
     status: () => request('/api/dashboard', 'Không thể đọc API'),
     alert: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}`, 'Không thể đọc sự kiện'),
+    resolveAlert: (identifier, snapshot) => request(`/api/alerts/${encodeURIComponent(identifier)}/resolve`
+      + (snapshot == null ? '' : `?snapshot=${encodeURIComponent(snapshot)}`), 'Không thể lưu trạng thái sự kiện', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: '{}',
+    }),
+    resolveAllAlerts: snapshot => request('/api/alerts/resolve-all', 'Không thể xử lý tất cả sự kiện', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({snapshot: String(snapshot)}),
+    }),
+    sosTrack: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/track`, 'Không thể đọc hành trình SOS'),
     sosWaveform: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/waveform`, 'Không thể đọc dạng sóng SOS'),
     alerts: (parameters = {}) => {
       const query = new URLSearchParams();
@@ -36,7 +48,8 @@ export function createApi({fetchImpl = globalThis.fetch.bind(globalThis), onUnau
       const suffix = query.toString();
       return request('/api/alerts' + (suffix ? '?' + suffix : ''), 'Không thể đọc lịch sử cảnh báo');
     },
-    track: (device, hours) => request(`/api/track?device_id=${encodeURIComponent(device)}&hours=${hours}`, 'Không thể đọc hành trình'),
+    track: (device, hours, scope) => request(`/api/track?device_id=${encodeURIComponent(device)}&hours=${hours}`
+      + (scope === 'sos' ? '&scope=sos' : ''), 'Không thể đọc hành trình'),
     locate: device => request('/api/command', 'Không thể gửi lệnh định vị', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},

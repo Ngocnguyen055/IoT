@@ -10,14 +10,16 @@ from ..models.reading import LOCATION_EVENT
 
 
 EVENT_SQL = "event IN (" + ",".join("'" + event + "'" for event in ALERT_EVENTS) + ")"
-READING_METADATA_COLUMNS = {"signal_quality": "TEXT", "severity": "TEXT", "occurred_at": "INTEGER", "location_ts": "INTEGER"}
+READING_METADATA_COLUMNS = {"signal_quality": "TEXT", "severity": "TEXT", "occurred_at": "INTEGER",
+                            "location_ts": "INTEGER", "resolved_at": "INTEGER"}
 DEVICE_POSITION_SQL = f"lat IS NOT NULL AND lon IS NOT NULL AND event != '{LOCATION_EVENT}' AND location_ts IS NULL"
 
 
 def public_reading(row):
     result = dict(row)
-    if result.get("location_ts") is None:
-        result.pop("location_ts", None)
+    for field in ("location_ts", "resolved_at"):
+        if result.get(field) is None:
+            result.pop(field, None)
     return result
 
 
@@ -42,7 +44,7 @@ class SQLiteRepository:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, ts INTEGER NOT NULL,
                     event TEXT NOT NULL, lat REAL, lon REAL, gps_satellites INTEGER,
                     bpm INTEGER, spo2 INTEGER, battery_pct REAL, battery_voltage REAL, current_ma REAL,
-                    signal_quality TEXT, severity TEXT, occurred_at INTEGER, location_ts INTEGER
+                    signal_quality TEXT, severity TEXT, occurred_at INTEGER, location_ts INTEGER, resolved_at INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS idx_readings_device_ts ON readings(device_id, ts);
                 CREATE TABLE IF NOT EXISTS commands (
@@ -164,6 +166,35 @@ class SQLiteRepository:
             row = db.execute(f"SELECT * FROM readings WHERE id=? AND {EVENT_SQL}", (identifier,)).fetchone()
         return public_reading(row) if row else None
 
+    def latest_sos(self, device_id):
+        with self.connect() as db:
+            row = db.execute(f"""
+                SELECT * FROM readings WHERE {EVENT_SQL} AND device_id=? AND event='button'
+                ORDER BY id DESC LIMIT 1
+            """, (device_id,)).fetchone()
+        return public_reading(row) if row else None
+
+    def resolve_alert(self, identifier, timestamp):
+        with self.connect() as db:
+            db.execute(f"UPDATE readings SET resolved_at=? WHERE id=? AND {EVENT_SQL} AND resolved_at IS NULL",
+                       (timestamp, identifier))
+            row = db.execute(f"SELECT * FROM readings WHERE id=? AND {EVENT_SQL}", (identifier,)).fetchone()
+        return public_reading(row) if row else None
+
+    def resolve_all_alerts(self, snapshot, timestamp):
+        with self.connect() as db:
+            result = db.execute(f"""
+                UPDATE readings SET resolved_at=MAX(ts, ?)
+                WHERE {EVENT_SQL} AND id<=? AND resolved_at IS NULL
+            """, (timestamp, snapshot))
+            return result.rowcount
+
+    def has_unresolved_alerts(self, snapshot):
+        with self.connect() as db:
+            row = db.execute(f"SELECT 1 FROM readings WHERE {EVENT_SQL} AND id<=? AND resolved_at IS NULL LIMIT 1",
+                             (snapshot,)).fetchone()
+        return row is not None
+
     def alert_page(self, snapshot=None, before=None, after=None):
         clauses, parameters = [EVENT_SQL], []
         for operator, value in (("<=", snapshot), ("<", before), (">", after)):
@@ -187,11 +218,11 @@ class SQLiteRepository:
                 has_next = db.execute(f"SELECT 1 FROM readings WHERE {EVENT_SQL} AND id < ? AND id <= ? LIMIT 1", (rows[-1]["id"], snapshot)).fetchone() is not None
         return alert_page_result(rows, snapshot, has_previous=has_previous, has_next=has_next)
 
-    def track_points(self, device_id, since):
+    def track_points(self, device_id, since, until=2**63 - 1):
         with self.connect() as db:
             rows = db.execute(f"""
                 SELECT id,ts,lat,lon,gps_satellites,event FROM readings
-                WHERE device_id=? AND ts>=? AND {DEVICE_POSITION_SQL}
+                WHERE device_id=? AND ts BETWEEN ? AND ? AND {DEVICE_POSITION_SQL}
                 ORDER BY id DESC LIMIT 1000
-            """, (device_id, since)).fetchall()
+            """, (device_id, since, until)).fetchall()
         return [dict(row) for row in reversed(rows)]
