@@ -150,6 +150,9 @@ void testAtReader() {
   feed({{0, "+HTTPACTION: 1,200,12"}});
   response = readAT(50, "+HTTPACTION:", false);
   assert(clockMs >= 50 && IotProtocol::parseHttpAction(response.c_str(), 1) == -1);
+  feed({{0, "\r\nOK\r\n"}, {20, "+CNTP: 6"}, {40, "\r\n"}});
+  response = readAT(50000, "+CNTP:", true);
+  assert(clockMs == 40 && IotProtocol::parseNtpResult(response.c_str()) == 6);
 }
 namespace MaxFixture {
 ''' + max_constants + r'''

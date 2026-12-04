@@ -39,6 +39,25 @@ inline bool containsCompleteLine(const char* response, const char* token) {
   return match && strchr(match + strlen(token), '\n');
 }
 
+inline int parseNtpResult(const char* response) {
+  if (!response) return -1;
+  const char* match = response;
+  while ((match = strstr(match, "+CNTP:"))) {
+    const char* value = match + 6;
+    if (match == response || match[-1] == '\n') {
+      while (*value == ' ' || *value == '\t') ++value;
+      if (*value >= '0' && *value <= '9') {
+        const char* end = value + 1;
+        while (*end == ' ' || *end == '\t') ++end;
+        if (*end == '\r') ++end;
+        if (*end == '\n') return *value - '0';
+      }
+    }
+    match += 6;
+  }
+  return -1;
+}
+
 inline bool parseSosId(const char* response, char (&id)[20]) {
   const char* start = strstr(response, "SOS-ID=");
   if (!start || (start != response && start[-1] != '\n')) return false;

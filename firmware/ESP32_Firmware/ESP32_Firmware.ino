@@ -231,11 +231,21 @@ bool validClock(){
 }
 bool ntpSync(){
   if(!atOK("AT+CNTPCFG=\"CID\",1"))return false;
-  if(!atOK("AT+CNTP=\"pool.ntp.org\",0"))return false;
-  String r=at("AT+CNTP",5000);
-  if(!hasOK(r))return false;
-  if(r.indexOf("+CNTP: 0")<0)r+=readAT(45000,"+CNTP: 0",false);
-  return r.indexOf("+CNTP: 0")>=0 && validClock();
+  const char* const servers[]={"pool.ntp.org","time.cloudflare.com"};
+  for(const char* server : servers){
+    if(resetSeen)return false;
+    if(!atOK(String("AT+CNTP=\"")+server+"\",0"))continue;
+    // Both success and failure are reported as a separate +CNTP result after OK.
+    String response=at("AT+CNTP",50000,"+CNTP:");
+    int result=IotProtocol::parseNtpResult(response.c_str());
+    if(resetSeen)return false;
+    if(hasOK(response) && result==0 && validClock()){
+      Serial.printf("[NTP] Clock synchronized via %s\n",server);
+      return true;
+    }
+    Serial.printf("[NTP] Clock sync failed via %s (result=%d)\n",server,result);
+  }
+  return false;
 }
 bool modemRecover(){
   modemReady=false;

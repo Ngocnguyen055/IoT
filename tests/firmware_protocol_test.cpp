@@ -131,6 +131,10 @@ int main() {
   assert(IotProtocol::parseHttpAction("+HTTPACTION: 1,200,\r\n", 1) == -1);
   assert(IotProtocol::parseHttpAction("+HTTPACTION: 1,200,-1\r\n", 1) == -1);
   assert(IotProtocol::parseHttpAction("+HTTPACTION: 1,200,12junk\r\n", 1) == -1);
+  assert(IotProtocol::parseNtpResult("\r\nOK\r\n+CNTP: 0\r\n") == 0);
+  assert(IotProtocol::parseNtpResult("+CNTP: 0") == -1);
+  assert(IotProtocol::parseNtpResult("+CNTP: 0junk\r\n") == -1);
+  assert(IotProtocol::parseNtpResult("echo +CNTP: 0\r\n") == -1);
 
   assert(estimateLiPoPercent(2.988f) == 0.0f);
   assert(estimateLiPoPercent(3.0f) == 0.0f);
