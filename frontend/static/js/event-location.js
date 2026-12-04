@@ -1,5 +1,5 @@
 import {LoginRequiredError} from './api.js';
-import {eventLabel, eventSignalQuality, eventStyle, eventTime} from './alerts.js';
+import {eventLabel, eventSignalQuality, eventStyle, eventTime, supportsEventTrack} from './alerts.js';
 import {coordinates, formatTime} from './format.js';
 
 function drawWaveform(canvas, {samples, age_ms, sample_rate_hz}) {
@@ -61,7 +61,7 @@ export function createEventLocation({root, api, map, search = '', tracking, reso
   const signalQuality = element('eventSignalQuality');
   const signalQualityText = element('eventSignalQualityText');
   const resolveButton = element('resolveAlert');
-  const archiveButton = element('showSosTrack');
+  const archiveButton = element('showEventTrack');
   const resolutionStatus = element('alertResolutionStatus');
   const message = element('eventLocationMessage');
   const googleMaps = element('eventGoogleMaps');
@@ -78,7 +78,7 @@ export function createEventLocation({root, api, map, search = '', tracking, reso
     const resolved = item?.resolved_at != null;
     resolveButton.hidden = !item || resolved || !resolveAlert;
     resolveButton.disabled = false;
-    archiveButton.hidden = item?.event !== 'button' || !resolved || !tracking || !api.sosTrack;
+    archiveButton.hidden = !resolved || !supportsEventTrack(item) || !tracking || !api.eventTrack;
     resolutionStatus.hidden = !resolved;
     resolutionStatus.textContent = resolved ? `Đã xử lý lúc ${formatTime(item.resolved_at)}` : '';
   }
@@ -210,8 +210,8 @@ export function createEventLocation({root, api, map, search = '', tracking, reso
   });
   resolveButton?.addEventListener('click', resolveSelected);
   archiveButton?.addEventListener('click', () => {
-    if (selectedItem?.event === 'button' && selectedItem.resolved_at != null) {
-      return tracking?.showArchive(selectedItem.id);
+    if (!archiveButton.hidden && selectedItem) {
+      return tracking.showArchive(selectedItem);
     }
   });
   reloadWaveform?.addEventListener('click', () => loadWaveform(sosIdentifier));

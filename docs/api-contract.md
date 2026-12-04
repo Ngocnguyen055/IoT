@@ -143,8 +143,8 @@ Tọa độ và thời gian là giá trị đã lưu cùng sự kiện. Khi lat/
 - `POST /api/alerts/<reading_id>/resolve` dùng session admin và nhận JSON `{}`. Trả `{"item": <sự kiện>}` với `resolved_at` là thời điểm server ghi nhận xử lý, theo Unix giây. Gửi lại cùng ID giữ thời điểm xử lý đầu tiên. ID hợp lệ nhưng không trỏ tới một sự kiện trong lịch sử trả 404.
 - Khi gửi thêm `?snapshot=<snapshot>` vào yêu cầu xử lý một sự kiện, phản hồi có `has_unresolved` cho lịch sử tính đến mốc này.
 - `POST /api/alerts/resolve-all` dùng session admin và nhận `{"snapshot":"42"}` với `snapshot` lấy từ phân trang lịch sử. Đánh dấu tất cả sự kiện chưa xử lý có ID đến mốc này và trả `{"resolved": <số sự kiện vừa xử lý>}`. Gửi lại cùng mốc giữ thời điểm xử lý đã lưu.
-- Khi sự kiện đã xử lý, `resolved_at` xuất hiện trong chi tiết, danh sách cảnh báo và lịch sử của sự kiện đó. Đối với SOS, mốc này cũng kết thúc hành trình của vụ việc.
-- `GET /api/alerts/<reading_id>/track` dùng session admin. Trả `{"points": [...]}` của thiết bị từ lúc SOS phát sinh đến lúc xử lý. Với SOS đang mở, khoảng thời gian kết thúc ở hiện tại. ID hợp lệ nhưng không trỏ tới SOS trả 404.
+- Khi sự kiện đã xử lý, `resolved_at` xuất hiện trong chi tiết, danh sách cảnh báo và lịch sử. Với SOS và cảnh báo nhịp tim hoặc SpO₂, mốc này cũng kết thúc hành trình của sự kiện.
+- `GET /api/alerts/<reading_id>/track` dùng session admin. API trả `{"points": [...]}` của thiết bị từ lúc phát sinh SOS hoặc cảnh báo nhịp tim, SpO₂ đến lúc xử lý. Với cảnh báo đang mở, API lấy điểm đến thời điểm hiện tại. ID không tương ứng với một cảnh báo được hỗ trợ sẽ trả 404.
 
 ## Dạng sóng PPG của SOS
 

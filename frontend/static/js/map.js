@@ -72,21 +72,25 @@ export function createMapView(root, leaflet = globalThis.L, {ResizeObserverImpl 
         firstPositionShown = true;
       }
     },
-    renderTrack(points, shown, fit = false) {
+    renderTrack(points, shown, archived = false) {
       trackLayers.clearLayers();
       if (!shown) return;
       for (const segment of trackSegments(points)) {
         leaflet.polyline(segment, {color: '#38bdf8', weight: 4, opacity: .85}).addTo(trackLayers);
       }
-      const first = points.find(point => coordinates(point));
-      if (first) {
-        leaflet.circleMarker(coordinates(first), {radius: 6, color: '#16a34a', fillOpacity: .9})
-          .addTo(trackLayers).bindPopup('Điểm bắt đầu trong khoảng thời gian được chọn');
-        if (fit) {
-          map.fitBounds(points.map(coordinates).filter(Boolean), {padding: [20, 20], maxZoom: 17});
-          firstPositionShown = true;
-        }
-      }
+      const positions = points.map(coordinates).filter(Boolean);
+      const first = positions[0];
+      if (!first) return;
+      leaflet.circleMarker(first, {radius: 6, color: '#16a34a', fillOpacity: .9})
+        .addTo(trackLayers).bindPopup('Điểm bắt đầu trong khoảng thời gian được chọn');
+      if (!archived) return;
+      const last = positions[positions.length - 1];
+      const samePosition = first[0] === last[0] && first[1] === last[1];
+      leaflet.circleMarker(last, {
+        radius: samePosition ? 4 : 6, color: '#dc2626', fillColor: '#ef4444', weight: 2, fillOpacity: .95,
+      }).addTo(trackLayers).bindPopup(samePosition ? 'Điểm bắt đầu và kết thúc hành trình' : 'Điểm kết thúc hành trình');
+      map.fitBounds(positions, {padding: [20, 20], maxZoom: 17});
+      firstPositionShown = true;
     },
     follow() {
       if (!pin) return false;

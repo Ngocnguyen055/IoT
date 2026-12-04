@@ -147,7 +147,7 @@ test('loading a history link takes priority over automatically opening existing 
 test('resolving SOS clears the live route and the archived route opens on demand', async () => {
   const root = documentFixture(), timers = timersFixture(), {leaflet, calls} = leafletFixture();
   const element = id => root.getElementById(id);
-  const original = statusFixture().alerts[0];
+  const original = {...statusFixture().alerts[0], ts: 1015, occurred_at: 1000, lat: 20.999, lon: 105};
   const points = [{id: 2, ts: 1010, lat: 21, lon: 105}, {id: 3, ts: 1020, lat: 21.001, lon: 105}];
   let item = original, archiveRequests = 0;
   const api = {
@@ -161,31 +161,40 @@ test('resolving SOS clears the live route and the archived route opens on demand
       item = {...original, resolved_at: 1030};
       return {item};
     },
-    sosTrack: async id => {
+    eventTrack: async id => {
       assert.equal(id, original.id);
       archiveRequests++;
-      return {points};
+      return {points: [points[0], original, points[1]]};
     },
   };
   const controller = mountDashboard({root, api, leaflet, timers});
   await controller.refresh();
   assert.equal(calls.lines.length, 1);
+  assert.equal(calls.circleLayers.some(layer => layer.popup === 'Điểm kết thúc hành trình'), false);
   const [detail, actions] = element('alerts').children[0].children;
   await detail.emit('click');
   assert.equal(element('resolveAlert').hidden, false);
   await actions.children[1].emit('click');
   await controller.refresh();
   assert.equal(element('resolveAlert').hidden, true);
-  assert.equal(element('showSosTrack').hidden, false);
+  assert.equal(element('showEventTrack').hidden, false);
   assert.match(element('alertResolutionStatus').textContent, /Đã xử lý lúc/);
   assert.equal(element('alerts').children[0].children[1].children[0].textContent, 'Đã xử lý');
   assert.equal(element('trackingStatus').textContent, 'Vụ SOS gần nhất đã xử lý');
   assert.equal(calls.lines.length, 1);
   assert.equal(calls.markers.length, 1);
 
-  await element('showSosTrack').emit('click');
+  await element('showEventTrack').emit('click');
   assert.equal(calls.lines.length, 2);
-  assert.deepEqual(calls.bounds[0].positions, [[21, 105], [21.001, 105]]);
+  assert.deepEqual(calls.lines.at(-1), [[20.999, 105], [21, 105], [21.001, 105]]);
+  assert.deepEqual(calls.bounds[0].positions, calls.lines.at(-1));
+  const [start, end] = calls.circleLayers.slice(-2);
+  const eventPin = calls.circleLayers.findLast(layer => layer.options.color === '#fbbf24');
+  assert.deepEqual(start.position, eventPin.position);
+  assert.deepEqual(end.position, [21.001, 105]);
+  assert.equal(start.options.color, '#16a34a');
+  assert.equal(end.options.color, '#dc2626');
+  assert.equal(end.popup, 'Điểm kết thúc hành trình');
   assert.equal(element('trackHours').disabled, true);
   await controller.refresh();
   assert.equal(archiveRequests, 1);
@@ -193,6 +202,40 @@ test('resolving SOS clears the live route and the archived route opens on demand
   await controller.refresh();
   assert.equal(element('trackingStatus').textContent, 'Vụ SOS gần nhất đã xử lý');
   assert.equal(element('trackHours').disabled, false);
+  controller.stop();
+});
+
+test('resolved BPM and SpO₂ alerts show their own route on demand', async () => {
+  const root = documentFixture(), timers = timersFixture(), {leaflet, calls} = leafletFixture();
+  const element = id => root.getElementById(id);
+  const bpm = {...statusFixture().alerts[0], id: 2, event: 'high_bpm', bpm: 130, resolved_at: 1100};
+  const spo2 = {...bpm, id: 3, event: 'low_spo2', spo2: 90, lat: null, lon: null};
+  const remote = {...bpm, id: 4, event: 'remote'};
+  const points = [{id: 5, ts: 1010, lat: 21, lon: 105}, {id: 6, ts: 1020, lat: 21.001, lon: 105}];
+  const requests = [];
+  const api = {
+    status: async () => statusFixture({alerts: [bpm, spo2, remote]}),
+    track: async () => ({points: []}),
+    eventTrack: async id => { requests.push(id); return {points: id === bpm.id ? points : []}; },
+  };
+  const controller = mountDashboard({root, api, leaflet, timers});
+  await controller.refresh();
+  const select = index => element('alerts').children[index].children[0].emit('click');
+  const trackButton = element('showEventTrack');
+
+  await select(0);
+  assert.equal(trackButton.hidden, false);
+  await trackButton.emit('click');
+  assert.deepEqual(calls.bounds.at(-1).positions, [[21, 105], [21.001, 105]]);
+
+  await select(1);
+  assert.equal(trackButton.hidden, false);
+  await trackButton.emit('click');
+  assert.match(element('trackingStatus').textContent, /chưa có điểm vị trí/);
+  assert.deepEqual(requests, [bpm.id, spo2.id]);
+
+  await select(2);
+  assert.equal(trackButton.hidden, true);
   controller.stop();
 });
 

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {formatTime} from '../../frontend/static/js/format.js';
 import {createLocationView} from '../../frontend/static/js/location.js';
 import {createTracking} from '../../frontend/static/js/tracking.js';
 import {createMapView, trackSegments} from '../../frontend/static/js/map.js';
@@ -24,6 +25,31 @@ test('GPS validity, stale labels, Google Maps and coordinate copying preserve ex
   location.render({lat: 0, lon: 0, ts: 900}, 1301, 'ngoc-01');
   assert.equal(root.getElementById('locationState').textContent, 'Vị trí cũ');
   assert.equal(positions.length, 1);
+});
+
+test('latest location age uses hours and minutes, then date and one larger unit', () => {
+  const root = documentFixture();
+  const location = createLocationView(root, {setPosition() {}});
+  const point = {lat: 21, lon: 105, ts: Date.UTC(2026, 11, 4, 10) / 1000};
+  const time = formatTime(point.ts);
+  const date = new Date(point.ts * 1000).toLocaleDateString('vi-VN');
+  const day = 24 * 60 * 60;
+
+  for (const [age, timestamp, elapsed] of [
+    [3599, time, '59 phút'],
+    [3600, time, '1 giờ'],
+    [4800, time, '1 giờ 20 phút'],
+    [24_000, time, '6 giờ 40 phút'],
+    [day - 1, time, '23 giờ 59 phút'],
+    [day, date, '1 ngày'],
+    [14 * day, date, '2 tuần'],
+    [30 * day, date, '1 tháng'],
+    [365 * day, date, '1 năm'],
+  ]) {
+    location.render(point, point.ts + age, 'ngoc-01');
+    assert.equal(root.getElementById('locationTime').textContent,
+      `Cập nhật lần cuối: ${timestamp} · ${elapsed} trước · Thiết bị: ngoc-01`);
+  }
 });
 
 test('clipboard failures display a useful message without crashing', async () => {
@@ -56,6 +82,12 @@ test('map draws segments and a start marker, clears hidden routes and follows on
   map.setPosition(points[1]);
   assert.equal(map.follow(), true);
   assert.deepEqual(calls.views.at(-1), {position: [21.1, 105.1], zoom: 17});
+
+  map.renderTrack([points[0], {lat: null, lon: null, ts: 15}], true, true);
+  const [start, end] = calls.circleLayers.slice(-2);
+  assert.deepEqual([start.position, end.position], [[21, 105], [21, 105]]);
+  assert.ok(end.options.radius < start.options.radius);
+  assert.equal(end.popup, 'Điểm bắt đầu và kết thúc hành trình');
 });
 
 test('latest history selection wins when older requests finish later', async () => {

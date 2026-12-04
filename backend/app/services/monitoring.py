@@ -2,6 +2,7 @@
 
 import time
 
+from ..models.reading import HEALTH_EVENTS
 from ..validation import (ValidationError, alert_identifier, alert_parameters, command_payload, require_object,
                           telemetry_payload, track_parameters)
 from .location import LOCATION_MAX_AGE, TRACK_LIMIT, location_payload, merge_track_points
@@ -124,9 +125,9 @@ class MonitoringService:
                 since = max(since, started_at)
         return {**result, "points": self._track_between(device_id, since, now)}
 
-    def sos_track(self, identifier):
+    def event_track(self, identifier):
         item = self.alert(identifier)
-        if item is None or item["event"] != "button":
+        if item is None or item["event"] not in {"button", *HEALTH_EVENTS}:
             return None
         since = _event_time(item)
         resolved_at = item.get("resolved_at")

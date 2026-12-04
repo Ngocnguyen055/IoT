@@ -62,10 +62,10 @@ def resolve_all_alerts():
 
 @blueprint.get("/alerts/<reading_id>/track")
 @admin_auth
-def sos_track(reading_id):
-    result = service().sos_track(reading_id)
+def alert_track(reading_id):
+    result = service().event_track(reading_id)
     if result is None:
-        return jsonify(error="Không tìm thấy sự kiện SOS."), 404
+        return jsonify(error="Không tìm thấy sự kiện có hỗ trợ hành trình."), 404
     return jsonify(result)
 
 

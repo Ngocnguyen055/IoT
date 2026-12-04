@@ -23,6 +23,7 @@ const SIGNAL_QUALITY_LABELS = new Map([
 ]);
 
 export const eventTime = item => item.occurred_at ?? item.ts;
+export const supportsEventTrack = item => item.event === 'button' || HEALTH_TYPES.has(item.event);
 
 export function eventSignalQuality(item) {
   if (!HEALTH_TYPES.has(item.event)) return null;

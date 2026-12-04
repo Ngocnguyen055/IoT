@@ -38,7 +38,7 @@ export function createApi({fetchImpl = globalThis.fetch.bind(globalThis), onUnau
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({snapshot: String(snapshot)}),
     }),
-    sosTrack: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/track`, 'Không thể đọc hành trình SOS'),
+    eventTrack: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/track`, 'Không thể đọc hành trình sự kiện'),
     sosWaveform: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/waveform`, 'Không thể đọc dạng sóng SOS'),
     alerts: (parameters = {}) => {
       const query = new URLSearchParams();

@@ -200,20 +200,37 @@ class ApiContractTests(unittest.TestCase):
             self.assertEqual([p["ts"] for p in next_track["points"]], [now + 60])
             self.assertEqual(self.client.get(detail + "/track").json["points"], active["points"])
 
-    def test_health_and_location_alerts_can_be_resolved_without_creating_an_sos_track(self):
-        self.login()
-        for event in ("low_bpm", "high_bpm", "low_spo2", "remote"):
-            with self.subTest(event=event):
-                self.assertEqual(self.post_reading(event=event).status_code, 200)
-                item = self.client.get("/api/alerts").json["items"][0]
-                detail = f"/api/alerts/{item['id']}"
-                self.assertNotIn("resolved_at", item)
-                result = self.client.post(detail + "/resolve", json={})
-                self.assertEqual(result.status_code, 200)
-                self.assertGreaterEqual(result.json["item"]["resolved_at"], item["ts"])
-                self.assertEqual(self.client.get(detail).json, result.json)
-                self.assertEqual(self.client.get(detail + "/track").status_code, 404)
-        self.assertIsNone(self.client.get("/api/track?scope=sos").json["sos"])
+    def test_health_alerts_have_individual_tracks_without_starting_live_sos_tracking(self):
+        now = 1800001000
+        with patch("backend.app.services.monitoring.time.time", return_value=now) as clock:
+            self.login()
+            for event in ("low_bpm", "high_bpm", "low_spo2", "remote"):
+                with self.subTest(event=event):
+                    device = f"test-{event}"
+                    clock.return_value = now
+                    self.assertEqual(self.post_reading(device_id=device, event=event, event_age_s=10).status_code, 200)
+                    item = self.client.get("/api/alerts").json["items"][0]
+                    detail = f"/api/alerts/{item['id']}"
+                    self.assertNotIn("resolved_at", item)
+                    clock.return_value = now + 20
+                    result = self.client.post(detail + "/resolve", json={})
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json["item"]["resolved_at"], now + 20)
+                    self.assertEqual(self.client.get(detail).json, result.json)
+
+                    self.seed([(device, now - 11, "telemetry", 21, 105),
+                               (device, now - 5, "telemetry", 21.001, 105),
+                               (device, now + 20, "telemetry", 21.002, 105),
+                               (device, now + 21, "telemetry", 21.003, 105),
+                               ("another-device", now + 10, "telemetry", 22, 105)])
+                    clock.return_value = now + 30
+                    response = self.client.get(detail + "/track")
+                    if event == "remote":
+                        self.assertEqual(response.status_code, 404)
+                    else:
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual([point["ts"] for point in response.json["points"]], [now - 5, now + 20])
+                    self.assertIsNone(self.client.get(f"/api/track?device_id={device}&scope=sos").json["sos"])
 
     def test_resolve_all_updates_older_pages_without_overwriting_resolved_or_newer_events(self):
         now = 1800001000
