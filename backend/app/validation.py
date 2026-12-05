@@ -1,5 +1,6 @@
 """Validate HTTP input as plain Python data, independently of Flask and storage."""
 
+from .alerts import AlertSearch
 from .models import EVENTS, MEASUREMENT_RANGES
 from .models.reading import ALERT_SEVERITIES, HEALTH_EVENTS, SIGNAL_QUALITIES
 
@@ -103,6 +104,26 @@ def alert_parameters(snapshot=None, before=None, after=None):
     if cursors and (values["snapshot"] is None or cursors[0] > values["snapshot"]):
         raise ValidationError("cursor requires a matching snapshot")
     return values
+
+
+def alert_search_parameters(q=None, since=None, until=None):
+    if q is not None and (not isinstance(q, str) or len(q) > 80 or "\0" in q):
+        raise ValidationError("bad search query")
+    query = (q or "").strip()
+    if since is None and until is None:
+        return AlertSearch(query)
+    times = []
+    for name, value in (("since", since), ("until", until)):
+        if type(value) is not int and not (isinstance(value, str) and 1 <= len(value) <= 16
+                                                  and value.isascii() and value.isdecimal()):
+            raise ValidationError(f"bad {name}")
+        timestamp = int(value)
+        if not 0 <= timestamp <= 2**53 - 1:
+            raise ValidationError(f"bad {name}")
+        times.append(timestamp)
+    if times[0] >= times[1]:
+        raise ValidationError("bad time range")
+    return AlertSearch(query, *times)
 
 
 def alert_identifier(value):

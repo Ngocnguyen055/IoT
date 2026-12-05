@@ -12,7 +12,7 @@ from .errors import DatabaseUnavailable
 from ..migrations.location_readings import LEGACY_POSITIONS, LEGACY_SAMPLES, location_fields, position_update
 from ..models import DeviceCommand, Reading, ReadingCounter
 from ..models.reading import LOCATION_EVENT, OPTIONAL_READING_FIELDS
-from ..alerts import ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, alert_filter, alert_page_result
+from ..alerts import ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, AlertSearch, alert_filter, alert_page_result
 from .indexes import ALERT_INDEX, DEVICE_LOCATION_INDEX, GPS_FILTER, LOCATION_INDEX, ensure_reading_indexes
 
 logger = logging.getLogger(__name__)
@@ -214,20 +214,20 @@ class MongoDBRepository:
         return public_reading(updated if updated is not None else self.readings.find_one(identity))
 
     @storage_errors
-    def resolve_all_alerts(self, snapshot, timestamp):
-        query = {**alert_filter(snapshot), "resolved_at": None}
+    def resolve_all_alerts(self, snapshot, timestamp, *, search=AlertSearch()):
+        query = {**alert_filter(snapshot, search=search), "resolved_at": None}
         update = [{"$set": {"resolved_at": {"$max": ["$ts", timestamp]}}}]
         result = self._with_transaction(lambda session: self.readings.update_many(query, update, session=session))
         return result.modified_count
 
     @storage_errors
-    def has_unresolved_alerts(self, snapshot):
-        query = {**alert_filter(snapshot), "resolved_at": None}
+    def has_unresolved_alerts(self, snapshot, *, search=AlertSearch()):
+        query = {**alert_filter(snapshot, search=search), "resolved_at": None}
         return next(self.readings.find(query, {"_id": 1}).hint(ALERT_INDEX).limit(1), None) is not None
 
     @storage_errors
-    def alert_page(self, snapshot=None, before=None, after=None):
-        query = alert_filter(snapshot, before, after)
+    def alert_page(self, snapshot=None, before=None, after=None, *, search=AlertSearch()):
+        query = alert_filter(snapshot, before, after, search=search)
         direction = ASCENDING if after is not None else DESCENDING
         rows = list(self.readings.find(query).hint(ALERT_INDEX).sort("_id", direction).limit(ALERT_PAGE_SIZE + 1))
         extra = len(rows) > ALERT_PAGE_SIZE
@@ -239,9 +239,11 @@ class MongoDBRepository:
         has_previous = extra if after is not None else False
         has_next = extra if after is None else False
         if rows and before is not None:
-            has_previous = next(self.readings.find(alert_filter(snapshot, after=rows[0]["_id"]), {"_id": 1}).hint(ALERT_INDEX).limit(1), None) is not None
+            previous = alert_filter(snapshot, after=rows[0]["_id"], search=search)
+            has_previous = next(self.readings.find(previous, {"_id": 1}).hint(ALERT_INDEX).limit(1), None) is not None
         if rows and after is not None:
-            has_next = next(self.readings.find(alert_filter(snapshot, before=rows[-1]["_id"]), {"_id": 1}).hint(ALERT_INDEX).limit(1), None) is not None
+            following = alert_filter(snapshot, before=rows[-1]["_id"], search=search)
+            has_next = next(self.readings.find(following, {"_id": 1}).hint(ALERT_INDEX).limit(1), None) is not None
         return alert_page_result([public_reading(row) for row in rows], snapshot, has_previous=has_previous, has_next=has_next)
 
     @storage_errors

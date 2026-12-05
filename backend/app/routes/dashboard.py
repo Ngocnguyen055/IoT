@@ -24,7 +24,8 @@ def compact_dashboard():
 @blueprint.get("/alerts")
 @admin_auth
 def alerts():
-    return jsonify(service().alerts(request.args.get("snapshot"), request.args.get("before"), request.args.get("after")))
+    return jsonify(service().alerts(**{name: request.args.get(name)
+                                      for name in ("snapshot", "before", "after", "q", "since", "until")}))
 
 
 @blueprint.get("/track")
@@ -48,7 +49,8 @@ def alert_detail(reading_id):
 def resolve_alert(reading_id):
     if not isinstance(request.get_json(silent=True), dict):
         return jsonify(error="JSON required"), 400
-    result = service().resolve_alert(reading_id, request.args.get("snapshot"))
+    result = service().resolve_alert(reading_id, **{name: request.args.get(name)
+                                                  for name in ("snapshot", "q", "since", "until")})
     if result is None:
         return jsonify(error="Không tìm thấy sự kiện."), 404
     return jsonify(result)

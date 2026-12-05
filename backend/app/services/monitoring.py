@@ -3,8 +3,8 @@
 import time
 
 from ..models.reading import HEALTH_EVENTS
-from ..validation import (ValidationError, alert_identifier, alert_parameters, command_payload, require_object,
-                          telemetry_payload, track_parameters)
+from ..validation import (ValidationError, alert_identifier, alert_parameters, alert_search_parameters,
+                          command_payload, require_object, telemetry_payload, track_parameters)
 from .location import LOCATION_MAX_AGE, TRACK_LIMIT, location_payload, merge_track_points
 from .sos_waveform import decode_waveform, waveform_payload
 
@@ -76,17 +76,21 @@ class MonitoringService:
         result["now"] = now
         return result
 
-    def alerts(self, snapshot=None, before=None, after=None):
-        result = self.repository.alert_page(**alert_parameters(snapshot, before, after))
+    def alerts(self, snapshot=None, before=None, after=None, *, q=None, since=None, until=None):
+        search = alert_search_parameters(q, since, until)
+        result = self.repository.alert_page(**alert_parameters(snapshot, before, after), search=search)
         pagination = result["pagination"]
-        pagination["has_unresolved"] = self.repository.has_unresolved_alerts(pagination["snapshot"])
+        pagination["has_unresolved"] = self.repository.has_unresolved_alerts(pagination["snapshot"], search=search)
+        if search.query or search.since is not None:
+            pagination["filtered"] = True
         return result
 
     def alert(self, identifier):
         return self.repository.alert_by_id(alert_identifier(identifier))
 
-    def resolve_alert(self, identifier, snapshot=None):
+    def resolve_alert(self, identifier, snapshot=None, *, q=None, since=None, until=None):
         snapshot = alert_parameters(snapshot)["snapshot"]
+        search = alert_search_parameters(q, since, until)
         item = self.alert(identifier)
         if item is not None and "resolved_at" not in item:
             item = self.repository.resolve_alert(item["id"], max(item["ts"], int(time.time())))
@@ -94,14 +98,16 @@ class MonitoringService:
             return None
         result = {"item": item}
         if snapshot is not None:
-            result["has_unresolved"] = self.repository.has_unresolved_alerts(snapshot)
+            result["has_unresolved"] = self.repository.has_unresolved_alerts(snapshot, search=search)
         return result
 
     def resolve_all_alerts(self, payload):
-        snapshot = alert_parameters(require_object(payload).get("snapshot"))["snapshot"]
+        payload = require_object(payload)
+        snapshot = alert_parameters(payload.get("snapshot"))["snapshot"]
         if snapshot is None:
             raise ValidationError("snapshot required")
-        return self.repository.resolve_all_alerts(snapshot, int(time.time()))
+        search = alert_search_parameters(payload.get("q"), payload.get("since"), payload.get("until"))
+        return self.repository.resolve_all_alerts(snapshot, int(time.time()), search=search)
 
     def _track_between(self, device_id, since, until):
         points = self.repository.track_points(device_id, since, until)

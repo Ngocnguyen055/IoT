@@ -130,6 +130,8 @@ Khi có dữ liệu, `items` có cùng trường như một dòng số đo của
 
 `has_unresolved` cho biết còn sự kiện chưa xử lý tính đến `snapshot`, kể cả ở những trang khác.
 
+Tùy chọn gửi `q` để tìm theo tên sự kiện hoặc mã thiết bị. Gửi cả `since` và `until` theo Unix giây để lọc thời điểm phát sinh, dùng `ts` cho sự kiện cũ thiếu `occurred_at`. Khoảng lọc bao gồm `since` và kết thúc trước `until`. Khi lọc, `pagination.filtered` bằng `true` và `has_unresolved` chỉ tính những sự kiện khớp. Giữ các bộ lọc khi chuyển trang hoặc lấy kết quả mới nhất.
+
 `before` và `after` loại trừ nhau; phải có snapshot đi cùng. Snapshot là số nguyên 0…2⁶³−1; cursor là số nguyên 1…snapshot, viết bằng chữ số ASCII. Tham số sai trả 400. `has_previous`/`has_next` quyết định nút điều hướng; cursor không áp dụng trả null. Không trả tổng số trang và không chạy `count_documents` cho mỗi lượt xem. Xem [thiết kế truy vấn](alert-history.md).
 
 ## `GET /api/alerts/<reading_id>`
@@ -141,8 +143,8 @@ Tọa độ và thời gian là giá trị đã lưu cùng sự kiện. Khi lat/
 ## Xử lý sự kiện
 
 - `POST /api/alerts/<reading_id>/resolve` dùng session admin và nhận JSON `{}`. Trả `{"item": <sự kiện>}` với `resolved_at` là thời điểm server ghi nhận xử lý, theo Unix giây. Gửi lại cùng ID giữ thời điểm xử lý đầu tiên. ID hợp lệ nhưng không trỏ tới một sự kiện trong lịch sử trả 404.
-- Khi gửi thêm `?snapshot=<snapshot>` vào yêu cầu xử lý một sự kiện, phản hồi có `has_unresolved` cho lịch sử tính đến mốc này.
-- `POST /api/alerts/resolve-all` dùng session admin và nhận `{"snapshot":"42"}` với `snapshot` lấy từ phân trang lịch sử. Đánh dấu tất cả sự kiện chưa xử lý có ID đến mốc này và trả `{"resolved": <số sự kiện vừa xử lý>}`. Gửi lại cùng mốc giữ thời điểm xử lý đã lưu.
+- Khi gửi thêm `?snapshot=<snapshot>` vào yêu cầu xử lý một sự kiện, phản hồi có `has_unresolved` cho lịch sử tính đến mốc này. Có thể kèm bộ lọc `q`, `since`, `until` tương ứng với bảng đang mở.
+- `POST /api/alerts/resolve-all` dùng session admin và nhận `{"snapshot":"42"}` với `snapshot` lấy từ phân trang lịch sử. Nếu JSON có `q`, `since`, `until`, chỉ đánh dấu những sự kiện khớp bộ lọc có ID đến mốc này. Phản hồi `{"resolved": <số sự kiện vừa xử lý>}`. Gửi lại cùng mốc giữ thời điểm xử lý đã lưu.
 - Khi sự kiện đã xử lý, `resolved_at` xuất hiện trong chi tiết, danh sách cảnh báo và lịch sử. Với SOS và cảnh báo nhịp tim hoặc SpO₂, mốc này cũng kết thúc hành trình của sự kiện.
 - `GET /api/alerts/<reading_id>/track` dùng session admin. API trả `{"points": [...]}` của thiết bị từ lúc phát sinh SOS hoặc cảnh báo nhịp tim, SpO₂ đến lúc xử lý. Với cảnh báo đang mở, API lấy điểm đến thời điểm hiện tại. ID không tương ứng với một cảnh báo được hỗ trợ sẽ trả 404.
 

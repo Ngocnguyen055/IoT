@@ -78,6 +78,65 @@ test('next and previous use server cursors; refresh starts at the newest page', 
   assert.deepEqual(calls, [{}, {snapshot: 90, before: 52}, {snapshot: 90, after: 50}, {}]);
 });
 
+test('history search keeps calendar filters across paging, refresh and bulk resolution', async () => {
+  const loads = [], saves = [];
+  const {controller, element} = fixture(async parameters => {
+    loads.push(parameters);
+    return response({pagination: {...response().pagination, filtered: parameters.q != null}});
+  }, undefined, async (snapshot, filters) => {
+    saves.push({snapshot, ...filters});
+    return {resolved: 2};
+  });
+  await controller.refresh();
+  const date = element('historyDate');
+  assert.equal(date.hidden, true);
+  element('historyPeriodButton').focus = () => {};
+  element('historySearch').value = ' SOS ';
+  const timestamp = (month, day, year = 2026) => new Date(year, month - 1, day).getTime() / 1000;
+  for (const [period, since, until] of [
+    ['day', timestamp(12, 5), timestamp(12, 6)],
+    ['week', timestamp(11, 30), timestamp(12, 7)],
+    ['month', timestamp(2, 1), timestamp(3, 1)],
+    ['year', timestamp(1, 1), timestamp(1, 1, 2027)],
+  ]) {
+    date.value = '2026-12-05';
+    element('historyPeriod').value = period;
+    await element('historyPeriod').emit('change');
+    assert.equal(date.hidden, period !== 'day');
+    assert.equal(date.disabled, period !== 'day');
+    const picker = element('historyPeriodPicker');
+    const options = element('historyPeriodChoices').children;
+    assert.equal(picker.hidden, period === 'day');
+    if (period === 'week') {
+      assert.deepEqual(options[1].children.map(day => day.textContent), ['30', '1', '2', '3', '4', '5', '6']);
+      await options[1].emit('click');
+    } else if (period === 'month') {
+      assert.equal(options.length, 12);
+      await options[1].emit('click');
+    } else if (period === 'year') {
+      await options.find(option => option.textContent === '2026').emit('click');
+    }
+    await element('historySearchForm').emit('submit');
+    assert.deepEqual(loads.at(-1), {q: 'SOS', since, until});
+  }
+
+  const filters = loads.at(-1);
+  await element('historyNext').emit('click');
+  assert.deepEqual(loads.at(-1), {...filters, snapshot: 90, before: 52});
+  await element('historyRefresh').emit('click');
+  assert.deepEqual(loads.at(-1), filters);
+  assert.match(element('historyResolveDescription').textContent, /khớp bộ lọc/);
+  const dialog = element('historyResolveDialog');
+  dialog.returnValue = 'resolve';
+  await dialog.emit('close');
+  assert.deepEqual(saves, [{snapshot: 90, ...filters}]);
+  await element('historyClearSearch').emit('click');
+  assert.deepEqual(loads.at(-1), {});
+  assert.equal(date.hidden, true);
+  assert.equal(element('historyPeriodPicker').hidden, true);
+  assert.equal(element('historyClearSearch').hidden, true);
+});
+
 test('bulk resolution requires confirmation and refreshes the same snapshot and page', async () => {
   const loads = [], saves = [];
   let finish, resolved = false, newEvent = false;

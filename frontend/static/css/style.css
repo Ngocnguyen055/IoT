@@ -531,6 +531,61 @@ button:focus-visible,a:focus-visible,.history-table-wrap:focus-visible { outline
 .history-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px }
 .history-heading h2 { margin-top: 0 }
 .history-heading p { margin-bottom: 0 }
+.history-heading > button { flex: 0 0 auto; white-space: nowrap }
+.history-search { display: flex; flex: 0 1 650px; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0 }
+.history-search input,.history-search select {
+  box-sizing: border-box;
+  width: auto;
+  min-height: 40px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #536784;
+  border-radius: 8px;
+  background: #0e192b;
+  color: #e8f0ff;
+  color-scheme: dark;
+  font: inherit;
+  font-size: 13px;
+}
+.history-search input[type=search] { flex: 1 1 190px; min-width: 140px }
+.history-search input::placeholder { color: #aebed5 }
+.history-search :is(input,select):focus-visible { outline: 2px solid #73d3fa; outline-offset: 2px }
+.history-search [hidden] { display: none }
+.history-period-picker > button { white-space: nowrap; font-size: 13px }
+.history-period-picker > button::after { content: '▾'; margin-inline-start: 8px; color: #aebed5 }
+.history-period-options {
+  position: fixed;
+  inset: auto;
+  width: min(288px, calc(100vw - 24px));
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid #536784;
+  border-radius: 10px;
+  background: #111d30;
+  color: #e8f0ff;
+  box-shadow: 0 10px 26px rgb(0 0 0 / .32);
+  font-size: 13px;
+}
+.history-picker-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px }
+.history-picker-header button { min-width: 34px; min-height: 34px; padding: 2px 8px; font-size: 18px }
+.history-period-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px }
+.history-week-list { display: grid; gap: 4px }
+.history-week-days,.history-week-choice { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: center; text-align: center }
+.history-week-days { min-height: 28px; padding-inline: 5px; color: #aebed5 }
+.history-period-grid button,.history-week-choice {
+  min-height: 36px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.history-week-outside { opacity: .55 }
+.history-period-options :is(.history-period-grid button,.history-week-choice):hover { background: #223650 }
+.history-period-options button[aria-pressed="true"] { background: #1d4464; border-color: #67bce2; color: #e6f5ff }
+.history-period-options button:focus-visible { outline-offset: 0 }
 .history-legend-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px }
 .history-legend-row .alert-legend { margin: 0 }
 .history-legend-row button { margin-inline-start: auto }
@@ -581,6 +636,7 @@ button:focus-visible,a:focus-visible,.history-table-wrap:focus-visible { outline
   .app-header h1 { font-size: 24px }
   .app-workspace main { padding: 20px 16px }
   .history-heading { align-items: flex-start; flex-direction: column }
+  .history-search { flex: auto; width: 100% }
   .history-pagination { align-items: flex-start; flex-wrap: wrap }
   .history-pagination .muted { display: block; margin: 5px 0 0 }
 }

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import json
 import sqlite3
 
-from ..alerts import ALERT_EVENTS, ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, alert_page_result
+from ..alerts import ALERT_EVENTS, ALERT_PAGE_SIZE, HOME_ALERT_LIMIT, AlertSearch, alert_page_result
 from ..migrations.location_readings import legacy_sqlite_locations, location_fields, position_update
 from ..models.reading import LOCATION_EVENT
 
@@ -23,6 +23,28 @@ def public_reading(row):
     return result
 
 
+def alert_where(snapshot=None, before=None, after=None, *, search=AlertSearch()):
+    clauses, parameters = [EVENT_SQL], []
+    for operator, value in (("<=", snapshot), ("<", before), (">", after)):
+        if value is not None:
+            clauses.append(f"id {operator} ?")
+            parameters.append(value)
+    if search.query:
+        matches = search.matching_events
+        device_contains = "instr(history_casefold(device_id), ?) > 0"
+        parameters.append(search.query.casefold())
+        if matches:
+            placeholders = ",".join("?" for _ in matches)
+            clauses.append(f"({device_contains} OR event IN ({placeholders}))")
+            parameters.extend(matches)
+        else:
+            clauses.append(device_contains)
+    if search.since is not None:
+        clauses.append("COALESCE(occurred_at, ts) >= ? AND COALESCE(occurred_at, ts) < ?")
+        parameters.extend((search.since, search.until))
+    return " AND ".join(clauses), parameters
+
+
 class SQLiteRepository:
     def __init__(self, database):
         self.database = database
@@ -31,6 +53,7 @@ class SQLiteRepository:
     def connect(self):
         connection = sqlite3.connect(self.database, timeout=15)
         connection.row_factory = sqlite3.Row
+        connection.create_function("history_casefold", 1, str.casefold, deterministic=True)
         try:
             with connection:
                 yield connection
@@ -181,29 +204,28 @@ class SQLiteRepository:
             row = db.execute(f"SELECT * FROM readings WHERE id=? AND {EVENT_SQL}", (identifier,)).fetchone()
         return public_reading(row) if row else None
 
-    def resolve_all_alerts(self, snapshot, timestamp):
+    def resolve_all_alerts(self, snapshot, timestamp, *, search=AlertSearch()):
+        conditions, parameters = alert_where(snapshot, search=search)
         with self.connect() as db:
             result = db.execute(f"""
                 UPDATE readings SET resolved_at=MAX(ts, ?)
-                WHERE {EVENT_SQL} AND id<=? AND resolved_at IS NULL
-            """, (timestamp, snapshot))
+                WHERE {conditions} AND resolved_at IS NULL
+            """, (timestamp, *parameters))
             return result.rowcount
 
-    def has_unresolved_alerts(self, snapshot):
+    def has_unresolved_alerts(self, snapshot, *, search=AlertSearch()):
+        conditions, parameters = alert_where(snapshot, search=search)
         with self.connect() as db:
-            row = db.execute(f"SELECT 1 FROM readings WHERE {EVENT_SQL} AND id<=? AND resolved_at IS NULL LIMIT 1",
-                             (snapshot,)).fetchone()
+            row = db.execute(f"SELECT 1 FROM readings WHERE {conditions} AND resolved_at IS NULL LIMIT 1",
+                             parameters).fetchone()
         return row is not None
 
-    def alert_page(self, snapshot=None, before=None, after=None):
-        clauses, parameters = [EVENT_SQL], []
-        for operator, value in (("<=", snapshot), ("<", before), (">", after)):
-            if value is not None:
-                clauses.append(f"id {operator} ?")
-                parameters.append(value)
+    def alert_page(self, snapshot=None, before=None, after=None, *, search=AlertSearch()):
+        conditions, parameters = alert_where(snapshot, before, after, search=search)
         direction = "ASC" if after is not None else "DESC"
         with self.connect() as db:
-            rows = [public_reading(row) for row in db.execute(f"SELECT * FROM readings WHERE {' AND '.join(clauses)} ORDER BY id {direction} LIMIT ?", (*parameters, ALERT_PAGE_SIZE + 1))]
+            rows = [public_reading(row) for row in db.execute(
+                f"SELECT * FROM readings WHERE {conditions} ORDER BY id {direction} LIMIT ?", (*parameters, ALERT_PAGE_SIZE + 1))]
             extra = len(rows) > ALERT_PAGE_SIZE
             rows = rows[:ALERT_PAGE_SIZE]
             if after is not None:
@@ -213,9 +235,11 @@ class SQLiteRepository:
             has_previous = extra if after is not None else False
             has_next = extra if after is None else False
             if rows and before is not None:
-                has_previous = db.execute(f"SELECT 1 FROM readings WHERE {EVENT_SQL} AND id > ? AND id <= ? LIMIT 1", (rows[0]["id"], snapshot)).fetchone() is not None
+                previous, parameters = alert_where(snapshot, after=rows[0]["id"], search=search)
+                has_previous = db.execute(f"SELECT 1 FROM readings WHERE {previous} LIMIT 1", parameters).fetchone() is not None
             if rows and after is not None:
-                has_next = db.execute(f"SELECT 1 FROM readings WHERE {EVENT_SQL} AND id < ? AND id <= ? LIMIT 1", (rows[-1]["id"], snapshot)).fetchone() is not None
+                following, parameters = alert_where(snapshot, before=rows[-1]["id"], search=search)
+                has_next = db.execute(f"SELECT 1 FROM readings WHERE {following} LIMIT 1", parameters).fetchone() is not None
         return alert_page_result(rows, snapshot, has_previous=has_previous, has_next=has_next)
 
     def track_points(self, device_id, since, until=2**63 - 1):

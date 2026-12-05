@@ -22,7 +22,7 @@ class Element {
     this.events.set(name, handlers);
   }
   async emit(name) {
-    for (const handler of this.events.get(name) || []) await handler({target: this});
+    for (const handler of this.events.get(name) || []) await handler({target: this, preventDefault() {}});
   }
 }
 

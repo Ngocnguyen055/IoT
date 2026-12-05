@@ -138,6 +138,47 @@ class HistoryContract:
         self.assertFalse(page["pagination"]["has_next"])
         self.assertFalse(page["pagination"]["has_previous"])
 
+    def test_keyword_and_event_time_filter_paginate_and_scope_bulk_resolution(self):
+        def save(event, timestamp, occurred_at=None, device="ngoc-01"):
+            reading = telemetry_payload({"device_id": device, "event": event})
+            if occurred_at is not None:
+                reading["occurred_at"] = occurred_at
+            return self.repository.save_reading(reading, timestamp)
+
+        too_early = save("high_bpm", 1200, occurred_at=999)
+        matches = [save("high_bpm", 1000 + n) for n in range(20)]
+        delayed = save("high_bpm", 1600, occurred_at=1499)
+        too_late = save("high_bpm", 1500)
+        other_event = save("button", 1070, device="vong.%d01")
+        save("telemetry", 1000)
+        criteria = {"q": "NHIP TIM CAO", "since": 1000, "until": 1500}
+        matching = list(reversed([*matches, delayed]))
+        self.assertEqual([item["id"] for item in self.page(q="VONG.%D")["items"]], [other_event])
+        self.assertEqual(self.page(q=".*")["items"], [])
+
+        first = self.page(**criteria)
+        cursor = first["pagination"]
+        self.assertTrue(cursor["filtered"])
+        self.assertTrue(cursor["has_unresolved"])
+        snapshot = cursor["snapshot"]
+        self.assertEqual([item["id"] for item in first["items"]], matching[:20])
+        second = self.page(**criteria, snapshot=snapshot, before=cursor["next_before"])
+        self.assertEqual([item["id"] for item in second["items"]], matching[20:])
+        self.assertEqual(self.page(**criteria, snapshot=snapshot, after=second["pagination"]["previous_after"]), first)
+
+        new_match = save("high_bpm", 1250)
+        resolved = self.client.post("/api/alerts/resolve-all", json={**criteria, "snapshot": str(snapshot)})
+        self.assertEqual(resolved.json, {"resolved": len(matching)})
+        self.assertFalse(self.page(**criteria, snapshot=snapshot)["pagination"]["has_unresolved"])
+        for excluded in (too_early, too_late, other_event, new_match):
+            self.assertNotIn("resolved_at", self.client.get(f"/api/alerts/{excluded}").json["item"])
+
+    def test_invalid_search_filters_are_rejected(self):
+        for parameters in ({"q": "x" * 81}, {"since": 1000}, {"since": -1, "until": 1000},
+                           {"since": 1000, "until": 1000}, {"since": "none", "until": 2000}):
+            with self.subTest(parameters=parameters):
+                self.assertEqual(self.client.get("/api/alerts", query_string=parameters).status_code, 400)
+
     def test_invalid_cursors_are_rejected(self):
         for parameters in ({"before": 1}, {"after": 1}, {"snapshot": 10, "before": 2, "after": 3},
                            {"snapshot": -1}, {"snapshot": "1.0"}, {"snapshot": "١"}, {"snapshot": ""},

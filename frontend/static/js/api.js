@@ -5,6 +5,15 @@ export class LoginRequiredError extends Error {
   }
 }
 
+function historyQuery(parameters) {
+  const query = new URLSearchParams();
+  for (const name of ['snapshot', 'before', 'after', 'q', 'since', 'until']) {
+    if (parameters[name] != null) query.set(name, parameters[name]);
+  }
+  const suffix = query.toString();
+  return suffix ? `?${suffix}` : '';
+}
+
 export function createApi({fetchImpl = globalThis.fetch.bind(globalThis), onUnauthorized = () => globalThis.location.assign('/login')} = {}) {
   let redirected = false;
 
@@ -27,27 +36,20 @@ export function createApi({fetchImpl = globalThis.fetch.bind(globalThis), onUnau
   return {
     status: () => request('/api/dashboard', 'Không thể đọc API'),
     alert: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}`, 'Không thể đọc sự kiện'),
-    resolveAlert: (identifier, snapshot) => request(`/api/alerts/${encodeURIComponent(identifier)}/resolve`
-      + (snapshot == null ? '' : `?snapshot=${encodeURIComponent(snapshot)}`), 'Không thể lưu trạng thái sự kiện', {
+    resolveAlert: (identifier, snapshot, filters) => request(`/api/alerts/${encodeURIComponent(identifier)}/resolve`
+      + historyQuery({...filters, snapshot}), 'Không thể lưu trạng thái sự kiện', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: '{}',
     }),
-    resolveAllAlerts: snapshot => request('/api/alerts/resolve-all', 'Không thể xử lý tất cả sự kiện', {
+    resolveAllAlerts: (snapshot, filters) => request('/api/alerts/resolve-all', 'Không thể xử lý tất cả sự kiện', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({snapshot: String(snapshot)}),
+      body: JSON.stringify({...filters, snapshot: String(snapshot)}),
     }),
     eventTrack: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/track`, 'Không thể đọc hành trình sự kiện'),
     sosWaveform: identifier => request(`/api/alerts/${encodeURIComponent(identifier)}/waveform`, 'Không thể đọc dạng sóng SOS'),
-    alerts: (parameters = {}) => {
-      const query = new URLSearchParams();
-      for (const name of ['snapshot', 'before', 'after']) {
-        if (parameters[name] !== null && parameters[name] !== undefined) query.set(name, parameters[name]);
-      }
-      const suffix = query.toString();
-      return request('/api/alerts' + (suffix ? '?' + suffix : ''), 'Không thể đọc lịch sử cảnh báo');
-    },
+    alerts: (parameters = {}) => request('/api/alerts' + historyQuery(parameters), 'Không thể đọc lịch sử cảnh báo'),
     track: (device, hours, scope) => request(`/api/track?device_id=${encodeURIComponent(device)}&hours=${hours}`
       + (scope === 'sos' ? '&scope=sos' : ''), 'Không thể đọc hành trình'),
     locate: device => request('/api/command', 'Không thể gửi lệnh định vị', {

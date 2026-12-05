@@ -11,6 +11,32 @@
         <h2 id="historyTitle">Cảnh báo & sự kiện</h2>
         <p class="muted">20 sự kiện mỗi trang · Số đo hiển thị tại thời điểm ghi nhận</p>
       </div>
+      <form id="historySearchForm" class="history-search" role="search" aria-label="Tìm sự kiện trong lịch sử">
+        <input id="historySearch" type="search" aria-label="Tên sự kiện hoặc mã thiết bị"
+               placeholder="Tìm sự kiện hoặc thiết bị" maxlength="80" autocomplete="off">
+        <select id="historyPeriod" aria-label="Lọc theo thời gian">
+          <option value="">Mọi thời gian</option>
+          <option value="day">Theo ngày</option>
+          <option value="week">Theo tuần</option>
+          <option value="month">Theo tháng</option>
+          <option value="year">Theo năm</option>
+        </select>
+        <input id="historyDate" type="date" aria-label="Chọn ngày cần lọc"
+               min="1970-01-01" max="9999-12-31" required hidden disabled>
+        <div id="historyPeriodPicker" class="history-period-picker" hidden>
+          <button id="historyPeriodButton" class="outline" type="button" popovertarget="historyPeriodOptions">Chọn khoảng thời gian</button>
+          <div id="historyPeriodOptions" class="history-period-options" popover="auto" role="group" aria-labelledby="historyPickerHeading">
+            <div class="history-picker-header">
+              <button id="historyPickerPrevious" class="outline" type="button" aria-label="Khoảng trước">‹</button>
+              <strong id="historyPickerHeading" aria-live="polite"></strong>
+              <button id="historyPickerNext" class="outline" type="button" aria-label="Khoảng sau">›</button>
+            </div>
+            <div id="historyPeriodChoices"></div>
+          </div>
+        </div>
+        <button id="historySearchSubmit" class="outline" type="submit">Tìm</button>
+        <button id="historyClearSearch" class="outline" type="button" hidden>Xóa lọc</button>
+      </form>
       <button id="historyRefresh" class="outline" type="button">Về mới nhất</button>
     </div>
     <div class="history-legend-row">
